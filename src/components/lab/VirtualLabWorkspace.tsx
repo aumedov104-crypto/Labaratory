@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowDownToLine,
   Beaker,
   Camera,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   ChevronRight,
   ChevronUp,
   Droplets,
+  Eye,
   Flame,
   Info,
   Link2,
@@ -19,10 +21,11 @@ import {
   Sparkles,
   Thermometer,
   Trash2,
+  Unlink,
   Wrench,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { EQUIPMENT_CATALOG, EQUIPMENT_MAP } from '../../data/equipment';
 import { SUBSTANCE_GROUPS, SUBSTANCE_MAP, SUBSTANCES_CATALOG } from '../../data/substances';
 import { evaluateReaction } from '../../engine/reactionEngine';
@@ -35,6 +38,11 @@ import {
   ReactionResult,
   SavedExperiment,
 } from '../../types/lab';
+import {
+  resolveCanonicalConnection,
+  resolveDockingTransform,
+  resolveLinkedVessel,
+} from '../../utils/labDocking';
 import { labSounds } from '../../utils/soundEffects';
 import { CameraPreset, LabScene } from '../three/LabScene';
 import { ReactionResultModal } from './ReactionResultModal';
@@ -114,6 +122,8 @@ export function VirtualLabWorkspace({
   } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  const [microscopeOpen, setMicroscopeOpen] = useState(false);
+
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => {
@@ -121,25 +131,79 @@ export function VirtualLabWorkspace({
     }, 2800);
   };
 
-  // Thermal simulation loop: heating items warm up, connected burners warm target vessels, room cools down
+  // Thermal simulation loop: connected/nearby heaters warm target vessels, water bath caps at 100°C, exothermic CaC2+H2O warms gently
   useEffect(() => {
     const timer = setInterval(() => {
       setBenchItems((prev) => {
         let changed = false;
-        const heatingTargets = new Set<string>();
+        const posMap = new Map<string, [number, number, number]>();
+        for (const it of prev) {
+          posMap.set(it.instanceId, resolveDockingTransform(it, prev).position);
+        }
+
+        const heatingTargets = new Map<string, number>(); // targetId -> maxCap
         for (const item of prev) {
-          if (item.isHeating && item.connectedToId) {
-            heatingTargets.add(item.connectedToId);
+          const isHeaterActive =
+            item.isHeating || (item.equipmentId === 'matchstick' && Boolean(item.isIgnited));
+          if (!isHeaterActive) continue;
+          const cap = item.equipmentId === 'water_bath' ? 100 : 250;
+
+          if (item.connectedToId) {
+            heatingTargets.set(
+              item.connectedToId,
+              Math.max(heatingTargets.get(item.connectedToId) || 0, cap),
+            );
+          }
+
+          const hPos = posMap.get(item.instanceId) || item.position;
+          for (const other of prev) {
+            if (other.instanceId === item.instanceId) continue;
+            const isExplicitReverse = other.connectedToId === item.instanceId;
+            const oPos = posMap.get(other.instanceId) || other.position;
+            const dist = Math.hypot(hPos[0] - oPos[0], hPos[2] - oPos[2]);
+            if (isExplicitReverse || dist < 1.65) {
+              if (EQUIPMENT_MAP.get(other.equipmentId)?.isContainer) {
+                heatingTargets.set(
+                  other.instanceId,
+                  Math.max(heatingTargets.get(other.instanceId) || 0, cap),
+                );
+              }
+            }
           }
         }
 
         const next = prev.map((item) => {
           const spec = EQUIPMENT_MAP.get(item.equipmentId);
-          const receivesHeat = item.isHeating || heatingTargets.has(item.instanceId);
+          const externalCap = heatingTargets.get(item.instanceId) || 0;
+          const receivesSelfHeat = item.isHeating;
+
+          let exothermicDelta = 0;
+          if (item.contents.length >= 2) {
+            const evalRes = evaluateReaction({
+              equipmentId: item.equipmentId,
+              contents: item.contents,
+              temperatureC: item.temperatureC,
+              isHeating: item.isHeating,
+              isIgnited: Boolean(item.isIgnited),
+              isMixed: item.isMixed,
+            });
+            exothermicDelta = evalRes.reaction?.exothermicDeltaC || 0;
+          }
+
           let targetTemp = item.temperatureC;
 
-          if (receivesHeat) {
-            targetTemp = Math.min(spec?.maxTempC || 250, item.temperatureC + 4);
+          if (receivesSelfHeat || externalCap > 0) {
+            const cap = receivesSelfHeat
+              ? Math.min(spec?.maxTempC || 250, item.equipmentId === 'water_bath' ? 100 : 260)
+              : Math.min(spec?.maxTempC || 250, externalCap);
+            const step = item.equipmentId === 'distillation_apparatus' ? 4.5 : 4;
+            if (item.temperatureC < cap) {
+              targetTemp = Math.min(cap, item.temperatureC + step);
+            } else if (item.temperatureC > cap + 1) {
+              targetTemp = Math.max(cap, item.temperatureC - 1.5);
+            }
+          } else if (exothermicDelta > 0 && item.temperatureC < 22 + exothermicDelta) {
+            targetTemp = Math.min(22 + exothermicDelta, item.temperatureC + 2.8);
           } else if (item.temperatureC > 22) {
             targetTemp = Math.max(22, item.temperatureC - 1.5);
           }
@@ -163,6 +227,23 @@ export function VirtualLabWorkspace({
     [benchItems, selectedId],
   );
 
+  const selectedLinkedVessel = useMemo(() => {
+    if (!selectedItem) return null;
+    return resolveLinkedVessel(selectedItem, benchItems);
+  }, [selectedItem, benchItems]);
+
+  const selectedLinkedEvaluation = useMemo(() => {
+    if (!selectedLinkedVessel) return null;
+    return evaluateReaction({
+      equipmentId: selectedLinkedVessel.equipmentId,
+      contents: selectedLinkedVessel.contents,
+      temperatureC: selectedLinkedVessel.temperatureC,
+      isHeating: selectedLinkedVessel.isHeating,
+      isIgnited: Boolean(selectedLinkedVessel.isIgnited),
+      isMixed: selectedLinkedVessel.isMixed,
+    });
+  }, [selectedLinkedVessel]);
+
   const selectedEvaluation = useMemo(() => {
     if (!selectedItem) return null;
     return evaluateReaction({
@@ -170,9 +251,19 @@ export function VirtualLabWorkspace({
       contents: selectedItem.contents,
       temperatureC: selectedItem.temperatureC,
       isHeating: selectedItem.isHeating,
+      isIgnited: Boolean(selectedItem.isIgnited),
       isMixed: selectedItem.isMixed,
+      linkedSourceEvaluation: selectedLinkedEvaluation,
     });
-  }, [selectedItem]);
+  }, [selectedItem, selectedLinkedEvaluation]);
+
+  const selectedHasConnections = useMemo(() => {
+    if (!selectedItem) return false;
+    return (
+      Boolean(selectedItem.connectedToId) ||
+      benchItems.some((b) => b.connectedToId === selectedItem.instanceId)
+    );
+  }, [selectedItem, benchItems]);
 
   // Trigger audio chime when a new reaction happens on selected vessel
   const [lastReactionKey, setLastReactionKey] = useState<string | null>(null);
@@ -185,6 +276,73 @@ export function VirtualLabWorkspace({
       }
     }
   }, [selectedEvaluation, selectedItem, lastReactionKey]);
+
+  // Continuous ambient reaction sounds (effervescent gas bubbling & burner/combustion crackle)
+  const benchItemsRef = useRef(benchItems);
+  benchItemsRef.current = benchItems;
+
+  useEffect(() => {
+    let tickCount = 0;
+    const soundTimer = setInterval(() => {
+      if (!settings.soundEnabled) return;
+      const items = benchItemsRef.current;
+      if (items.length === 0) return;
+
+      tickCount += 1;
+      let maxBubbleIntensity = 0;
+      let hasActiveGas = false;
+      let hasActiveFlame = false;
+
+      for (const item of items) {
+        const linked = resolveLinkedVessel(item, items);
+        const linkedEval = linked
+          ? evaluateReaction({
+              equipmentId: linked.equipmentId,
+              contents: linked.contents,
+              temperatureC: linked.temperatureC,
+              isHeating: linked.isHeating,
+              isIgnited: Boolean(linked.isIgnited),
+              isMixed: linked.isMixed,
+            })
+          : null;
+        const evalRes = evaluateReaction({
+          equipmentId: item.equipmentId,
+          contents: item.contents,
+          temperatureC: item.temperatureC,
+          isHeating: item.isHeating,
+          isIgnited: Boolean(item.isIgnited),
+          isMixed: item.isMixed,
+          linkedSourceEvaluation: linkedEval,
+        });
+
+        if (evalRes.visual.hasBubbles) {
+          maxBubbleIntensity = Math.max(maxBubbleIntensity, evalRes.visual.bubbleIntensity || 0.65);
+        }
+        if (evalRes.visual.emittedGas) {
+          hasActiveGas = true;
+          maxBubbleIntensity = Math.max(maxBubbleIntensity, 0.72);
+        }
+        if (
+          evalRes.visual.hasFlame ||
+          (item.isHeating &&
+            (item.equipmentId === 'alcohol_burner' ||
+              item.equipmentId === 'distillation_apparatus' ||
+              item.equipmentId === 'matchstick'))
+        ) {
+          hasActiveFlame = true;
+        }
+      }
+
+      if (maxBubbleIntensity > 0 || hasActiveGas) {
+        labSounds.playGasBubbling(maxBubbleIntensity || 0.65);
+      }
+      if (hasActiveFlame && tickCount % 2 === 0) {
+        labSounds.playFlameCrackle();
+      }
+    }, 1450);
+
+    return () => clearInterval(soundTimer);
+  }, [settings.soundEnabled]);
 
   const formatTemp = (tempC: number) => {
     if (settings.temperatureUnit === 'K') {
@@ -223,19 +381,46 @@ export function VirtualLabWorkspace({
 
   const handleSelectItem = (id: string | null) => {
     if (connectModeFromId && id && id !== connectModeFromId) {
-      // Complete connection!
-      setBenchItems((prev) =>
-        prev.map((item) =>
-          item.instanceId === connectModeFromId ? { ...item, connectedToId: id } : item,
-        ),
-      );
-      const targetName = benchItems.find((b) => b.instanceId === id)?.label || 'Зарф';
-      showToast(`Таҷҳизот ба «${targetName}» пайваст карда шуд`);
+      const firstItem = benchItems.find((b) => b.instanceId === connectModeFromId);
+      const secondItem = benchItems.find((b) => b.instanceId === id);
+      if (firstItem && secondItem) {
+        const { childId, parentId } = resolveCanonicalConnection(firstItem, secondItem);
+        setBenchItems((prev) =>
+          prev.map((item) =>
+            item.instanceId === childId ? { ...item, connectedToId: parentId } : item,
+          ),
+        );
+        const childName = benchItems.find((b) => b.instanceId === childId)?.label || 'Таҷҳизот';
+        const parentName = benchItems.find((b) => b.instanceId === parentId)?.label || 'Зарф';
+        labSounds.playGlassClink();
+        showToast(`«${childName}» ба «${parentName}» пайваст карда шуд`);
+        setConnectModeFromId(null);
+        setSelectedId(childId);
+        return;
+      }
       setConnectModeFromId(null);
       setSelectedId(id);
       return;
     }
     setSelectedId(id);
+  };
+
+  const handleDisconnectSelected = () => {
+    if (!selectedItem) return;
+    setBenchItems((prev) =>
+      prev.map((b) => {
+        if (b.instanceId === selectedItem.instanceId && b.connectedToId) {
+          const pPos = resolveDockingTransform(b, prev).position;
+          return { ...b, connectedToId: undefined, position: [pPos[0] + 0.55, 0, pPos[2] + 0.25] };
+        }
+        if (b.connectedToId === selectedItem.instanceId) {
+          const cPos = resolveDockingTransform(b, prev).position;
+          return { ...b, connectedToId: undefined, position: [cPos[0] + 0.55, 0, cPos[2] + 0.25] };
+        }
+        return b;
+      }),
+    );
+    showToast('Таҷҳизот аз пайваст ҷудо карда шуд');
   };
 
   const handleMoveItem = (instanceId: string, pos: [number, number, number]) => {
@@ -267,6 +452,7 @@ export function VirtualLabWorkspace({
     const unit: 'мл' | 'г' = substance.state === 'Сахт' ? 'г' : 'мл';
     const qty = substance.state === 'Сахт' ? Math.max(1, Math.round(addAmount / 3)) : addAmount;
     const targetId = target.instanceId;
+    const isSolid = substance.state === 'Сахт';
 
     setBenchItems((prev) =>
       prev.map((item) => {
@@ -281,12 +467,24 @@ export function VirtualLabWorkspace({
         } else {
           nextContents.push({ substanceId: substance.id, amount: qty, unit });
         }
-        return { ...item, contents: nextContents };
+        return {
+          ...item,
+          contents: nextContents,
+          lastAdded: {
+            color: substance.colorHex,
+            isSolid,
+            timestamp: Date.now(),
+          },
+        };
       }),
     );
 
     if (isMobile) setRightOpen(false);
-    labSounds.playPour();
+    if (isSolid) {
+      labSounds.playSolidDrop();
+    } else {
+      labSounds.playPour();
+    }
     showToast(`${qty} ${unit} ${substance.name} ба «${target.label}» илова шуд`);
   };
 
@@ -315,12 +513,250 @@ export function VirtualLabWorkspace({
     labSounds.playFlameToggle(nextState);
   };
 
+  const handleIgniteWithMatchstick = () => {
+    if (!selectedItem) return;
+
+    // 1. Selected item is gas_delivery_tube
+    if (selectedItem.equipmentId === 'gas_delivery_tube') {
+      const emitted = selectedEvaluation?.visual.emittedGas;
+      if (!emitted) {
+        showToast('Аввал дар колбаи пайваст газ ҳосил кунед (масалан CaC₂ + Об)!');
+        return;
+      }
+      if (!selectedEvaluation?.visual.gasFlammable) {
+        updateSelected((it) => ({ ...it, isIgnited: false }));
+        showToast('Гази хориҷшаванда (CO₂/HBr) намесӯзад — гугирдчӯб хомӯш мешавад!');
+        return;
+      }
+      const nextIgnited = !selectedItem.isIgnited;
+      updateSelected((it) => ({ ...it, isIgnited: nextIgnited }));
+      if (nextIgnited) {
+        labSounds.playIgnitionWhoosh();
+      } else {
+        labSounds.playFlameToggle(false);
+      }
+      showToast(
+        nextIgnited
+          ? 'Гугирдчӯб газро даргиронид — аланга дар нӯги найчаи газгузар!'
+          : 'Алангаи нӯги найча хомӯш карда шуд',
+      );
+      return;
+    }
+
+    // 2. Selected item is matchstick: light itself + ignite connected/nearby gas tube, burner, or flammable vessel
+    if (selectedItem.equipmentId === 'matchstick') {
+      const nextLit = !(selectedItem.isIgnited || selectedItem.isHeating);
+      const myPos = resolveDockingTransform(selectedItem, benchItems).position;
+
+      // Check connected or nearest gas_delivery_tube first
+      let targetTube =
+        benchItems.find(
+          (b) => b.equipmentId === 'gas_delivery_tube' && b.instanceId === selectedItem.connectedToId,
+        ) ||
+        benchItems.find((b) => {
+          if (b.equipmentId !== 'gas_delivery_tube') return false;
+          const bPos = resolveDockingTransform(b, benchItems).position;
+          return Math.hypot(myPos[0] - bPos[0], myPos[2] - bPos[2]) < 1.85;
+        });
+
+      if (targetTube) {
+        const src = resolveLinkedVessel(targetTube, benchItems);
+        const srcEval = src
+          ? evaluateReaction({
+              equipmentId: src.equipmentId,
+              contents: src.contents,
+              temperatureC: src.temperatureC,
+              isHeating: src.isHeating,
+              isIgnited: Boolean(src.isIgnited),
+              isMixed: src.isMixed,
+            })
+          : null;
+        if (srcEval?.visual.gasFlammable) {
+          const tubeId = targetTube.instanceId;
+          setBenchItems((prev) =>
+            prev.map((it) => {
+              if (it.instanceId === selectedItem.instanceId) {
+                return { ...it, isHeating: nextLit, isIgnited: nextLit };
+              }
+              if (it.instanceId === tubeId) {
+                return { ...it, isIgnited: nextLit };
+              }
+              return it;
+            }),
+          );
+          if (nextLit) {
+            labSounds.playIgnitionWhoosh();
+          } else {
+            labSounds.playFlameToggle(false);
+          }
+          showToast(
+            nextLit
+              ? 'Гугирдчӯб гази ацетиленро дар нӯги найчаи газгузар даргиронид!'
+              : 'Гугирдчӯб ва аланга хомӯш карда шуданд',
+          );
+          return;
+        }
+      }
+
+      // Check nearby alcohol_burner / distillation_apparatus / flammable vessel
+      const targetBurnerOrVessel =
+        benchItems.find((b) => b.instanceId === selectedItem.connectedToId) ||
+        benchItems.find((b) => {
+          if (b.instanceId === selectedItem.instanceId) return false;
+          const bPos = resolveDockingTransform(b, benchItems).position;
+          return (
+            Math.hypot(myPos[0] - bPos[0], myPos[2] - bPos[2]) < 1.65 &&
+            (b.equipmentId === 'alcohol_burner' ||
+              b.equipmentId === 'distillation_apparatus' ||
+              b.contents.length > 0)
+          );
+        });
+
+      setBenchItems((prev) =>
+        prev.map((it) => {
+          if (it.instanceId === selectedItem.instanceId) {
+            return { ...it, isHeating: nextLit, isIgnited: nextLit };
+          }
+          if (targetBurnerOrVessel && it.instanceId === targetBurnerOrVessel.instanceId) {
+            if (it.equipmentId === 'alcohol_burner' || it.equipmentId === 'distillation_apparatus') {
+              return { ...it, isHeating: nextLit, isIgnited: nextLit };
+            }
+            return { ...it, isIgnited: nextLit };
+          }
+          return it;
+        }),
+      );
+      labSounds.playFlameToggle(nextLit);
+      showToast(nextLit ? 'Гугирдчӯб даргиронида шуд!' : 'Гугирдчӯб хомӯш шуд');
+      return;
+    }
+
+    // 3. Selected item is alcohol_burner or distillation_apparatus
+    if (
+      selectedItem.equipmentId === 'alcohol_burner' ||
+      selectedItem.equipmentId === 'distillation_apparatus'
+    ) {
+      const nextHeat = !selectedItem.isHeating;
+      updateSelected((it) => ({ ...it, isHeating: nextHeat, isIgnited: nextHeat }));
+      labSounds.playFlameToggle(nextHeat);
+      showToast(nextHeat ? 'Бо гугирдчӯб даргиронида шуд!' : 'Аланга хомӯш карда шуд');
+      return;
+    }
+
+    // 4. Selected item is a vessel: if a gas_delivery_tube is plugged into it, ignite the gas_delivery_tube too!
+    const attachedTube = benchItems.find(
+      (b) => b.equipmentId === 'gas_delivery_tube' && b.connectedToId === selectedItem.instanceId,
+    );
+    if (attachedTube && selectedEvaluation?.visual.emittedGas) {
+      if (!selectedEvaluation.visual.gasFlammable) {
+        showToast('Гази ҷудошуда намесӯзад — гугирдчӯб хомӯш мешавад!');
+        return;
+      }
+      const nextIgnited = !attachedTube.isIgnited;
+      setBenchItems((prev) =>
+        prev.map((it) =>
+          it.instanceId === attachedTube.instanceId ? { ...it, isIgnited: nextIgnited } : it,
+        ),
+      );
+      if (nextIgnited) {
+        labSounds.playIgnitionWhoosh();
+      } else {
+        labSounds.playFlameToggle(false);
+      }
+      showToast(
+        nextIgnited
+          ? 'Гази ацетилен дар нӯги найчаи газгузар бо гугирдчӯб оташ гирифт!'
+          : 'Аланга хомӯш карда шуд',
+      );
+      return;
+    }
+
+    const nextIgnited = !selectedItem.isIgnited;
+    updateSelected((it) => ({ ...it, isIgnited: nextIgnited }));
+    if (nextIgnited) {
+      labSounds.playIgnitionWhoosh();
+    } else {
+      labSounds.playFlameToggle(false);
+    }
+    showToast(
+      nextIgnited
+        ? 'Бо гугирдчӯб санҷида шуд — оташгирӣ фаъол!'
+        : 'Аланга хомӯш карда шуд',
+    );
+  };
+
+  const handleTransferContents = () => {
+    if (!selectedItem || selectedItem.contents.length === 0) {
+      showToast('Дар асбоб модда барои интиқол нест');
+      return;
+    }
+    const targetVessel =
+      benchItems.find(
+        (b) =>
+          b.instanceId === selectedItem.connectedToId &&
+          EQUIPMENT_MAP.get(b.equipmentId)?.isContainer,
+      ) ||
+      benchItems.find(
+        (b) =>
+          b.instanceId !== selectedItem.instanceId &&
+          EQUIPMENT_MAP.get(b.equipmentId)?.isContainer &&
+          b.equipmentId !== 'pipette' &&
+          b.equipmentId !== 'burette' &&
+          b.equipmentId !== 'separatory_funnel',
+      );
+
+    if (!targetVessel) {
+      showToast('Аввал зарфи қабулкунандаро (колба/стакан) ба миз гузоред ё пайваст кунед!');
+      return;
+    }
+
+    const toTransfer = selectedItem.contents;
+    const firstSub = SUBSTANCE_MAP.get(toTransfer[0]?.substanceId || '');
+    setBenchItems((prev) =>
+      prev.map((it) => {
+        if (it.instanceId === selectedItem.instanceId) {
+          return { ...it, contents: [], isMixed: false };
+        }
+        if (it.instanceId === targetVessel.instanceId) {
+          const nextContents = [...it.contents];
+          for (const c of toTransfer) {
+            const idx = nextContents.findIndex((x) => x.substanceId === c.substanceId);
+            if (idx >= 0) {
+              nextContents[idx] = {
+                ...nextContents[idx],
+                amount: nextContents[idx].amount + c.amount,
+              };
+            } else {
+              nextContents.push({ ...c });
+            }
+          }
+          return {
+            ...it,
+            contents: nextContents,
+            lastAdded: {
+              color: firstSub?.colorHex || '#e0f2fe',
+              isSolid: firstSub?.state === 'Сахт',
+              timestamp: Date.now(),
+            },
+          };
+        }
+        return it;
+      }),
+    );
+    labSounds.playPour();
+    showToast(`Модда ба «${targetVessel.label}» рехта шуд!`);
+  };
+
   const handleOpenResult = () => {
     if (!selectedItem || !selectedEvaluation?.reaction) {
       showToast('Реаксия ҳанӯз ба амал наомадааст. Шароитҳоро (модда, омехта, ҳарорат) санҷед.');
       return;
     }
-    setResultModalData({ reaction: selectedEvaluation.reaction, vessel: selectedItem });
+    const reportVessel =
+      selectedItem.equipmentId === 'gas_delivery_tube' && selectedLinkedVessel
+        ? selectedLinkedVessel
+        : selectedItem;
+    setResultModalData({ reaction: selectedEvaluation.reaction, vessel: reportVessel });
   };
 
   const handleResetBench = () => {
@@ -387,7 +823,9 @@ export function VirtualLabWorkspace({
           <div className="flex items-center justify-between border-b border-slate-800 px-2.5 py-2">
             <div className="flex items-center gap-1.5">
               <Wrench className="h-3.5 w-3.5 text-cyan-400" />
-              <span className="text-xs font-semibold text-slate-100">Таҷҳизот (18)</span>
+              <span className="text-xs font-semibold text-slate-100">
+                Таҷҳизот ({EQUIPMENT_CATALOG.length})
+              </span>
             </div>
             <button
               onClick={() => setLeftOpen(false)}
@@ -563,7 +1001,7 @@ export function VirtualLabWorkspace({
 
           {/* Selected Vessel Status Overlay (compact & collapsible on mobile) */}
           {selectedItem && (
-            <div className="pointer-events-auto absolute bottom-2 left-2 z-10 w-[min(210px,calc(100%-16px))] max-h-[34dvh] overflow-y-auto rounded-lg border border-slate-800 bg-[#101520]/95 p-2 shadow-xl sm:w-56 sm:p-2.5">
+            <div className="pointer-events-auto absolute bottom-2 left-2 z-10 w-[min(220px,calc(100%-16px))] max-h-[34dvh] overflow-y-auto rounded-lg border border-slate-800 bg-[#101520]/95 p-2 shadow-xl sm:w-60 sm:p-2.5">
               <div className="flex items-center justify-between gap-1.5">
                 <button
                   onClick={() => setStatusMinimized((v) => !v)}
@@ -579,12 +1017,34 @@ export function VirtualLabWorkspace({
                   )}
                 </button>
                 <span className="shrink-0 font-mono text-[11px] font-semibold text-amber-400 tabular-nums sm:text-xs">
-                  {formatTemp(selectedItem.temperatureC)}
+                  {selectedItem.equipmentId === 'electronic_balance'
+                    ? `${(
+                        (selectedLinkedVessel
+                          ? selectedLinkedVessel.contents.reduce((a, c) => a + c.amount, 0) * 0.95 +
+                            (selectedLinkedVessel.contents.length > 0 ? 32.5 : 0)
+                          : 0)
+                      ).toFixed(2)} г`
+                    : formatTemp(
+                        selectedItem.equipmentId === 'thermometer' && selectedLinkedVessel
+                          ? selectedLinkedVessel.temperatureC
+                          : selectedItem.temperatureC,
+                      )}
                 </span>
               </div>
 
               {!statusMinimized && (
                 <>
+                  {selectedItem.connectedToId && (
+                    <div className="mt-1 flex items-center gap-1 text-[10px] text-cyan-300">
+                      <Link2 className="h-3 w-3 shrink-0" />
+                      <span className="truncate">
+                        Пайваст ба:{' '}
+                        {benchItems.find((b) => b.instanceId === selectedItem.connectedToId)?.label ||
+                          'таҷҳизот'}
+                      </span>
+                    </div>
+                  )}
+
                   {selectedItem.contents.length > 0 ? (
                     <div className="mt-1.5 space-y-1">
                       {selectedItem.contents.map((c) => {
@@ -614,12 +1074,42 @@ export function VirtualLabWorkspace({
                         );
                       })}
                     </div>
-                  ) : (
+                  ) : selectedItem.equipmentId === 'gas_delivery_tube' ||
+                    selectedItem.equipmentId === 'thermometer' ||
+                    selectedItem.equipmentId === 'electronic_balance' ||
+                    selectedItem.equipmentId === 'condenser' ? null : (
                     <p className="mt-1 text-[10px] text-slate-400 sm:text-[11px]">Зарф холӣ аст.</p>
                   )}
 
                   {selectedEvaluation && (
                     <div className="mt-1.5 border-t border-slate-800 pt-1.5">
+                      {(selectedEvaluation.visual.hasSaltCrystals ||
+                        selectedEvaluation.visual.hasPrecipitate ||
+                        selectedEvaluation.visual.hasSilverMirror ||
+                        selectedEvaluation.visual.emittedGas) && (
+                        <div className="mb-1.5 flex flex-wrap gap-1 text-[9px] font-medium">
+                          {selectedEvaluation.visual.hasSaltCrystals && (
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200 border border-slate-700">
+                              Кристаллҳои намак
+                            </span>
+                          )}
+                          {selectedEvaluation.visual.hasPrecipitate && (
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-200 border border-amber-500/30">
+                              Таҳшин
+                            </span>
+                          )}
+                          {selectedEvaluation.visual.hasSilverMirror && (
+                            <span className="rounded bg-slate-700/80 px-1.5 py-0.5 text-white border border-slate-500">
+                              Оинаи нуқрагӣ
+                            </span>
+                          )}
+                          {selectedEvaluation.visual.emittedGas && (
+                            <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-cyan-200 border border-cyan-500/30">
+                              Газ ↑
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {selectedEvaluation.reaction ? (
                         <div className="space-y-1">
                           <div className="flex items-center gap-1 text-[10px] font-medium text-emerald-400 sm:text-[11px]">
@@ -892,6 +1382,44 @@ export function VirtualLabWorkspace({
               </div>
 
               <button
+                onClick={handleIgniteWithMatchstick}
+                disabled={!selectedItem}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-40 whitespace-nowrap sm:px-3 sm:text-xs ${
+                  selectedItem?.isIgnited
+                    ? 'bg-orange-600 text-white hover:bg-orange-500'
+                    : 'border border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-600 hover:text-white'
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5" />
+                Гугирдчӯб (Сӯзондан)
+              </button>
+
+              {selectedItem &&
+                (selectedItem.equipmentId === 'pipette' ||
+                  selectedItem.equipmentId === 'burette' ||
+                  selectedItem.equipmentId === 'separatory_funnel' ||
+                  selectedItem.equipmentId === 'funnel') && (
+                  <button
+                    onClick={handleTransferContents}
+                    disabled={selectedItem.contents.length === 0}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-medium text-cyan-200 transition-colors hover:bg-cyan-600 hover:text-white disabled:opacity-40 whitespace-nowrap sm:px-3 sm:text-xs"
+                  >
+                    <ArrowDownToLine className="h-3.5 w-3.5" />
+                    Интиқол ба зарф
+                  </button>
+                )}
+
+              {selectedItem?.equipmentId === 'microscope' && (
+                <button
+                  onClick={() => setMicroscopeOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 text-[11px] font-medium text-violet-200 transition-colors hover:bg-violet-600 hover:text-white whitespace-nowrap sm:px-3 sm:text-xs"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  Муоинаи микроскопӣ
+                </button>
+              )}
+
+              <button
                 onClick={handleOpenResult}
                 disabled={!selectedItem}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-40 whitespace-nowrap sm:px-3 sm:text-xs"
@@ -985,6 +1513,16 @@ export function VirtualLabWorkspace({
                 Пайваст
               </button>
 
+              {selectedHasConnections && (
+                <button
+                  onClick={handleDisconnectSelected}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-600 hover:text-white whitespace-nowrap"
+                >
+                  <Unlink className="h-3.5 w-3.5" />
+                  Ҷудо кардан
+                </button>
+              )}
+
               <button
                 disabled={!selectedItem || selectedItem.contents.length === 0}
                 onClick={() =>
@@ -992,6 +1530,7 @@ export function VirtualLabWorkspace({
                     ...it,
                     contents: [],
                     isMixed: false,
+                    isIgnited: false,
                     temperatureC: 22,
                   }))
                 }
@@ -1004,7 +1543,13 @@ export function VirtualLabWorkspace({
                 disabled={!selectedItem}
                 onClick={() => {
                   if (!selectedId) return;
-                  setBenchItems((prev) => prev.filter((b) => b.instanceId !== selectedId));
+                  setBenchItems((prev) =>
+                    prev
+                      .filter((b) => b.instanceId !== selectedId)
+                      .map((b) =>
+                        b.connectedToId === selectedId ? { ...b, connectedToId: undefined } : b,
+                      ),
+                  );
                   setSelectedId(null);
                 }}
                 className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-600 hover:text-white disabled:opacity-40 whitespace-nowrap"
@@ -1104,6 +1649,64 @@ export function VirtualLabWorkspace({
               >
                 Ба таҷҳизот илова кардан
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Microscope Inspection Modal */}
+      {microscopeOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#111622] p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-base font-semibold text-slate-100">
+                Муоинаи микроскопӣ (400×)
+              </h3>
+              <button
+                onClick={() => setMicroscopeOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4 flex flex-col items-center">
+              <div className="relative flex h-48 w-48 items-center justify-center overflow-hidden rounded-full border-4 border-slate-700 bg-[#0B0E14] shadow-inner">
+                {selectedLinkedVessel && selectedLinkedVessel.contents.length > 0 ? (
+                  <>
+                    <div
+                      className="absolute inset-0 opacity-35"
+                      style={{
+                        backgroundColor:
+                          selectedLinkedEvaluation?.visual.solutionColor || '#38bdf8',
+                      }}
+                    />
+                    <div className="relative grid grid-cols-3 gap-3 p-4">
+                      {Array.from({ length: 9 }).map((_, idx) => (
+                        <span
+                          key={idx}
+                          className="h-5 w-5 rounded-full border border-white/40 shadow"
+                          style={{
+                            backgroundColor:
+                              selectedLinkedEvaluation?.visual.hasPrecipitate
+                                ? selectedLinkedEvaluation.visual.precipitateColor || '#f8fafc'
+                                : selectedLinkedEvaluation?.visual.solutionColor || '#38bdf8',
+                            transform: `scale(${0.75 + (idx % 3) * 0.2})`,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <span className="px-4 text-center text-xs text-slate-400">
+                    Намуна дар зарфи наздик нест
+                  </span>
+                )}
+              </div>
+              <p className="mt-3 text-center text-xs leading-relaxed text-slate-300">
+                {selectedLinkedVessel && selectedLinkedVessel.contents.length > 0
+                  ? `Дар зарфи «${selectedLinkedVessel.label}» сохтори микроскопии зарраҳо ва фазаи маҳлул мушоҳида мешавад.`
+                  : 'Микроскопро ба наздикии стакан ё пробирка гузоред ва пайваст кунед.'}
+              </p>
             </div>
           </div>
         </div>

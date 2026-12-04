@@ -123,7 +123,7 @@ export function HomePage({ onNavigate, onLaunchExperiment }: HomePageProps) {
             onClick={() => onNavigate('experiments')}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap"
           >
-            Ҳамаи 10 таҷриба
+            Ҳамаи {EXPERIMENTS_CATALOG.length} таҷриба
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>

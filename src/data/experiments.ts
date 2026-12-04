@@ -455,4 +455,86 @@ export const EXPERIMENTS_CATALOG: ExperimentDefinition[] = [
       },
     ],
   },
+  {
+    id: 'exp-acetylene-carbide',
+    number: 11,
+    title: 'Ҳосил кардани ацетилен аз карбиди калсий ва сӯзонидани он',
+    category: 'Карбогидридҳо ва ароматҳо',
+    difficulty: 'Миёна',
+    durationMinutes: 8,
+    objective:
+      'Ҳосил кардани гази ацетилен (C₂H₂) аз карбиди калсий ва об, хориҷ кардани он тавассути найчаи газгузар ва санҷидани оташгирии он бо гугирдчӯб.',
+    requiredEquipment: [
+      'retort_stand',
+      'round_bottom_flask',
+      'gas_delivery_tube',
+      'alcohol_burner',
+      'matchstick',
+    ],
+    requiredSubstances: [
+      { substanceId: 'calcium_carbide', amount: 5, unit: 'г' },
+      { substanceId: 'water', amount: 25, unit: 'мл' },
+    ],
+    steps: [
+      {
+        id: 1,
+        instruction: 'Колбаи гирдтаҳро ба штатив пайваст кунед ва спиртовкаро дар зери он ҷойгир созед.',
+        hint: 'Бо тугмаи «Пайваст» таҷҳизотҳоро ба штатив маҳкам кунед.',
+      },
+      {
+        id: 2,
+        instruction: 'Ба колба 5 г Карбиди калсий (CaC₂) ва 25 мл Об (H₂O) илова кунед.',
+        hint: 'Реаксияи гидролиз фавран оғоз шуда, ҳубобчаҳои гази C₂H₂↑ пайдо мешаванд.',
+      },
+      {
+        id: 3,
+        instruction: 'Найчаи газгузарро ба даҳони колба пайваст карда, спиртовкаро барои шиддатнокии газ даргиронед.',
+        hint: 'Гази ацетилен аз нӯги найчаи газгузар хориҷ мешавад.',
+      },
+      {
+        id: 4,
+        instruction: 'Бо тугмаи «Гугирдчӯб (Сӯзондан)» гази баромада истодаро дар нӯги найча бисӯзонед.',
+        hint: 'Дар нӯги найчаи газгузар алангаи дурахшон пайдо мешавад.',
+      },
+    ],
+    equation: 'CaC₂ + 2H₂O → C₂H₂↑ + Ca(OH)₂↓ ;  2C₂H₂ + 5O₂ → 4CO₂ + 2H₂O + Q',
+    expectedResult:
+      'Гази беранги ацетилен аз найчаи газгузар хориҷ шуда, ҳангоми наздик кардани гугирдчӯб бо алангаи равшани зард-норинҷӣ месӯзад.',
+    scientificConclusion:
+      'Гидролизи карбиди калсий усули лаборатории ҳосил кардани алкинҳо (ацетилен) буда, оташгирӣ сӯзандагии карбогидридҳои носерро исбот мекунад.',
+    animationNotes: 'Ҳубобчаҳои сафед, таҳшини Ca(OH)₂, ҷараёни газ ва аланга дар нӯги найчаи газгузар.',
+    triggerTempC: 25,
+    requiresHeat: false,
+    requiresMix: false,
+    presetBench: [
+      {
+        equipmentId: 'retort_stand',
+        position: [-0.2, 0, 0],
+      },
+      {
+        equipmentId: 'round_bottom_flask',
+        position: [0, 0, 0],
+        connectToIndex: 0,
+        initialContents: [
+          { substanceId: 'calcium_carbide', amount: 5, unit: 'г' },
+          { substanceId: 'water', amount: 25, unit: 'мл' },
+        ],
+      },
+      {
+        equipmentId: 'alcohol_burner',
+        position: [0, 0, 0],
+        connectToIndex: 1,
+      },
+      {
+        equipmentId: 'gas_delivery_tube',
+        position: [0, 0, 0],
+        connectToIndex: 1,
+      },
+      {
+        equipmentId: 'matchstick',
+        position: [0, 0, 0],
+        connectToIndex: 3,
+      },
+    ],
+  },
 ];

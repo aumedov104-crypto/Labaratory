@@ -29,7 +29,7 @@ export function EquipmentPage({ onPlaceEquipmentInLab }: EquipmentPageProps) {
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       <div className="border-b border-slate-800 pb-6">
         <h1 className="font-display text-2xl font-bold text-slate-100 sm:text-3xl">
-          Каталоги таҷҳизоти лабораторӣ (18 асбоби 3D)
+          Каталоги таҷҳизоти лабораторӣ ({EQUIPMENT_CATALOG.length} асбоби 3D)
         </h1>
         <p className="mt-1 text-sm text-slate-400">
           Ҳар як таҷҳизотро дар намоиши 3D гардонед, хусусиятҳояшро хонед ва ба мизи лабораторӣ

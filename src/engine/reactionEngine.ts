@@ -32,14 +32,25 @@ export function blendContentsVisual(
       hasPrecipitate: false,
       hasVapor: false,
       hasFlame: false,
+      hasSolidChunks: false,
+      hasSaltCrystals: false,
+      hasSilverMirror: false,
     };
   }
 
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  let totalWeight = 0;
-  let maxOpacity = 0.25;
+  let fr = 0;
+  let fg = 0;
+  let fb = 0;
+  let fluidWeight = 0;
+  let maxFluidOpacity = 0.25;
+
+  let sr = 0;
+  let sg = 0;
+  let sb = 0;
+  let solidWeight = 0;
+
+  let hasFluid = false;
+  let hasSolids = false;
   let minBoiling = 999;
 
   for (const item of contents) {
@@ -50,32 +61,50 @@ export function blendContentsVisual(
     const cg = parseInt(hex.substring(2, 4), 16);
     const cb = parseInt(hex.substring(4, 6), 16);
     const w = Math.max(1, item.amount);
-    r += cr * w;
-    g += cg * w;
-    b += cb * w;
-    totalWeight += w;
-    maxOpacity = Math.max(maxOpacity, sub.opacity);
+
+    if (sub.state === 'Сахт') {
+      hasSolids = true;
+      sr += cr * w;
+      sg += cg * w;
+      sb += cb * w;
+      solidWeight += w;
+    } else {
+      hasFluid = true;
+      fr += cr * w;
+      fg += cg * w;
+      fb += cb * w;
+      fluidWeight += w;
+      maxFluidOpacity = Math.max(maxFluidOpacity, sub.opacity);
+    }
+
     if (sub.boilingPointC !== null && sub.boilingPointC > 0) {
       minBoiling = Math.min(minBoiling, sub.boilingPointC);
     }
   }
 
-  const avgR = Math.round(r / Math.max(1, totalWeight));
-  const avgG = Math.round(g / Math.max(1, totalWeight));
-  const avgB = Math.round(b / Math.max(1, totalWeight));
-  const toHex = (n: number) => n.toString(16).padStart(2, '0');
-  const solutionColor = `#${toHex(avgR)}${toHex(avgG)}${toHex(avgB)}`;
+  const toHex = (n: number) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0');
+  const solidColor = hasSolids
+    ? `#${toHex(Math.round(sr / Math.max(1, solidWeight)))}${toHex(Math.round(sg / Math.max(1, solidWeight)))}${toHex(Math.round(sb / Math.max(1, solidWeight)))}`
+    : undefined;
 
-  const isBoiling = temperatureC >= minBoiling;
-  const hasVapor = temperatureC >= Math.min(60, minBoiling * 0.75);
+  const solutionColor = hasFluid
+    ? `#${toHex(Math.round(fr / Math.max(1, fluidWeight)))}${toHex(Math.round(fg / Math.max(1, fluidWeight)))}${toHex(Math.round(fb / Math.max(1, fluidWeight)))}`
+    : solidColor || '#93c5fd';
+
+  const isBoiling = hasFluid && temperatureC >= minBoiling;
+  const hasVapor = hasFluid && temperatureC >= Math.min(60, minBoiling * 0.75);
 
   return {
     solutionColor,
-    solutionOpacity: Math.min(0.92, maxOpacity),
+    solutionOpacity: hasFluid ? Math.min(0.92, maxFluidOpacity) : 0,
     hasBubbles: isBoiling,
     bubbleColor: '#e2e8f0',
     bubbleIntensity: isBoiling ? 0.65 : 0,
     hasPrecipitate: false,
+    hasSolidChunks: hasSolids,
+    solidColor,
+    hasSaltCrystals: false,
+    hasSilverMirror: false,
     hasVapor,
     vaporColor: '#e2e8f0',
     hasFlame: false,
@@ -87,7 +116,9 @@ export interface EvaluateReactionInput {
   contents: VesselContent[];
   temperatureC: number;
   isHeating: boolean;
+  isIgnited?: boolean;
   isMixed: boolean;
+  linkedSourceEvaluation?: EvaluatedState | null;
 }
 
 export interface EvaluatedState {
@@ -101,8 +132,166 @@ export function evaluateReaction({
   contents,
   temperatureC,
   isHeating,
+  isIgnited = false,
   isMixed,
+  linkedSourceEvaluation = null,
 }: EvaluateReactionInput): EvaluatedState {
+  // 0a. НАЙЧАИ ГАЗГУЗАР (Gas Delivery Tube linked to a gas-producing reaction vessel)
+  if (equipmentId === 'gas_delivery_tube') {
+    const gasType = linkedSourceEvaluation?.visual.emittedGas;
+    const isFlammable = Boolean(linkedSourceEvaluation?.visual.gasFlammable);
+    if (gasType) {
+      const gasLabels: Record<string, { name: string; formula: string; eq: string; flame: string }> = {
+        acetylene: {
+          name: 'Ацетилен',
+          formula: 'C₂H₂',
+          eq: '2C₂H₂ + 5O₂ → 4CO₂ + 2H₂O + Q',
+          flame: '#fbbf24',
+        },
+        ethylene: {
+          name: 'Этилен',
+          formula: 'C₂H₄',
+          eq: 'C₂H₄ + 3O₂ → 2CO₂ + 2H₂O + Q',
+          flame: '#f59e0b',
+        },
+        methane: {
+          name: 'Метан',
+          formula: 'CH₄',
+          eq: 'CH₄ + 2O₂ → CO₂ + 2H₂O + Q',
+          flame: '#38bdf8',
+        },
+        co2: {
+          name: 'Гази карбон',
+          formula: 'CO₂',
+          eq: 'CO₂ (гази сӯзишнашаванда — оташро хомӯш мекунад)',
+          flame: '#94a3b8',
+        },
+        hbr: {
+          name: 'Бромиди гидроген',
+          formula: 'HBr',
+          eq: 'HBr (гази кислотагӣ — намесӯзад)',
+          flame: '#94a3b8',
+        },
+        hydrogen: {
+          name: 'Гидроген',
+          formula: 'H₂',
+          eq: '2H₂ + O₂ → 2H₂O + Q',
+          flame: '#60a5fa',
+        },
+      };
+      const info = gasLabels[gasType] || gasLabels.acetylene;
+
+      if (isIgnited && isFlammable) {
+        return {
+          reaction: {
+            id: `rx-gas-burn-${gasType}`,
+            experimentId: gasType === 'acetylene' ? 'exp-acetylene-carbide' : undefined,
+            title: `Сӯхтани гази ${info.name} (${info.formula}) дар нӯги найчаи газгузар`,
+            equation: info.eq,
+            reactantsSummary: [`Гази ${info.name} (${info.formula}) аз найчаи газгузар`, 'Оксигени ҳаво (O₂)'],
+            products: ['Гази карбон (CO₂)', 'Буғи об (H₂O)', 'Алангаи равшан ва гармӣ (Q)'],
+            scientificExplanation: `Гази ${info.name}, ки дар колба ҳосил шуда, тавассути найчаи газгузар хориҷ мешавад, ҳангоми наздик кардани гугирдчӯб фавран оташ гирифта, бо алангаи дурахшон месӯзад.`,
+            conclusion: `Пайдоиши аланга дар нӯги найчаи газгузар хориҷшавии гази сӯзандаи ${info.formula}-ро пурра тасдиқ кард.`,
+            visual: {
+              solutionColor: '#e2e8f0',
+              solutionOpacity: 0.4,
+              hasBubbles: false,
+              hasPrecipitate: false,
+              hasVapor: true,
+              vaporColor: '#e2e8f0',
+              hasFlame: true,
+              flameColor: info.flame,
+              emittedGas: gasType,
+              gasFlammable: true,
+              gasColor: '#f8fafc',
+            },
+          },
+          visual: {
+            solutionColor: '#e2e8f0',
+            solutionOpacity: 0.4,
+            hasBubbles: false,
+            hasPrecipitate: false,
+            hasVapor: true,
+            vaporColor: '#e2e8f0',
+            hasFlame: true,
+            flameColor: info.flame,
+            emittedGas: gasType,
+            gasFlammable: true,
+            gasColor: '#f8fafc',
+          },
+          statusHint: `Гази ${info.formula} бо гугирдчӯб дар нӯги найча оташ гирифта месӯзад!`,
+        };
+      }
+
+      if (isIgnited && !isFlammable) {
+        return {
+          reaction: null,
+          visual: {
+            solutionColor: '#e2e8f0',
+            solutionOpacity: 0.35,
+            hasBubbles: false,
+            hasPrecipitate: false,
+            hasVapor: true,
+            vaporColor: '#cbd5e1',
+            hasFlame: false,
+            emittedGas: gasType,
+            gasFlammable: false,
+          },
+          statusHint: `Гази ${info.formula} сӯзишнашаванда аст — гугирдчӯб дар он хомӯш мешавад!`,
+        };
+      }
+
+      return {
+        reaction: linkedSourceEvaluation?.reaction || null,
+        visual: {
+          solutionColor: '#e2e8f0',
+          solutionOpacity: 0.35,
+          hasBubbles: false,
+          hasPrecipitate: false,
+          hasVapor: true,
+          vaporColor: '#f8fafc',
+          hasFlame: false,
+          emittedGas: gasType,
+          gasFlammable: isFlammable,
+          gasColor: '#f8fafc',
+        },
+        statusHint: `Гази ${info.name} (${info.formula}) аз нӯги найчаи газгузар хориҷ мешавад! Барои санҷиш «Гугирдчӯб»-ро истифода баред.`,
+      };
+    }
+
+    return {
+      reaction: null,
+      visual: blendContentsVisual([], temperatureC),
+      statusHint: 'Найчаи газгузарро ба колба ё пробиркае, ки газ ҷудо мекунад, пайваст кунед.',
+    };
+  }
+
+  // 0b. КОНДЕНСАТОР (Condenser linked to boiling/distilling vessel)
+  if (equipmentId === 'condenser') {
+    if (linkedSourceEvaluation?.visual.hasVapor || linkedSourceEvaluation?.visual.distillateCollected) {
+      return {
+        reaction: linkedSourceEvaluation.reaction,
+        visual: {
+          solutionColor: '#bae6fd',
+          solutionOpacity: 0.45,
+          hasBubbles: false,
+          hasPrecipitate: false,
+          hasVapor: true,
+          vaporColor: '#e0f2fe',
+          hasFlame: false,
+          distillateCollected: true,
+          distillateColor: '#e0f2fe',
+        },
+        statusHint: 'Буғ дар конденсатори Либих хунук шуда, ба қатраҳои дистилят табдил меёбад.',
+      };
+    }
+    return {
+      reaction: null,
+      visual: blendContentsVisual([], temperatureC),
+      statusHint: 'Конденсаторро ба колбаи гармшаванда пайваст кунед.',
+    };
+  }
+
   const baseVisual = blendContentsVisual(contents, temperatureC);
   if (contents.length === 0) {
     return {
@@ -115,60 +304,77 @@ export function evaluateReaction({
   const ids = getIds(contents);
   const reactantsSummary = contents.map(formatReactant);
 
-  // 1. Дистилятсияи этанол + об (Experiment 8)
-  if (
-    equipmentId === 'distillation_apparatus' &&
-    has(contents, 'ethanol') &&
-    has(contents, 'water')
-  ) {
-    if (temperatureC >= 78) {
-      return {
-        reaction: {
-          id: 'rx-distillation-ethanol-water',
-          experimentId: 'exp-distillation',
-          title: 'Дистилятсияи омехтаи этанол ва об',
-          equation: 'C₂H₅OH(моеъ, 78.4°C) + H₂O(моеъ, 100°C) → C₂H₅OH(дистилят) + H₂O',
-          reactantsSummary,
-          products: ['Дистиляти этаноли тоза (C₂H₅OH)', 'Оби боқимонда дар колба (H₂O)'],
-          scientificExplanation:
-            'Ҳарорати ҷӯшиши этанол (78.4°C) нисбат ба об (100°C) пасттар аст. Ҳангоми гарм кардан дар 78–85°C буғи этанол бартарӣ дошта, дар конденсатори Либих хунук шуда, ба колбаи қабулкунанда ҷамъ мешавад.',
-          conclusion:
-            'Тавассути дистилятсияи одӣ этанол аз об бо самаранокии баланд ҷудо карда шуд.',
+  // 1. Дистилятсия (Experiment 8 & универсалӣ барои ҳама омехтаҳои бухоршаванда)
+  if (equipmentId === 'distillation_apparatus') {
+    const volatileTargets: { id: string; name: string; formula: string; boilC: number; color: string }[] = [
+      { id: 'acetone', name: 'Ацетон', formula: 'CH₃COCH₃', boilC: 56, color: '#e0f2fe' },
+      { id: 'methanol', name: 'Метанол', formula: 'CH₃OH', boilC: 65, color: '#bae6fd' },
+      { id: 'hexane', name: 'Гексан', formula: 'C₆H₁₄', boilC: 69, color: '#f8fafc' },
+      { id: 'ethanol', name: 'Этанол', formula: 'C₂H₅OH', boilC: 78, color: '#e0f2fe' },
+      { id: 'benzene', name: 'Бензол', formula: 'C₆H₆', boilC: 80, color: '#fef9c3' },
+      { id: 'propanol', name: 'Пропанол', formula: 'C₃H₇OH', boilC: 97, color: '#e0f2fe' },
+      { id: 'acetic_acid', name: 'Кислотаи сирко', formula: 'CH₃COOH', boilC: 118, color: '#f1f5f9' },
+      { id: 'water', name: 'Об', formula: 'H₂O', boilC: 100, color: '#dbeafe' },
+    ];
+    const presentVolatiles = volatileTargets.filter((v) => has(contents, v.id));
+
+    if (presentVolatiles.length > 0 && !has(contents, 'calcium_carbide')) {
+      const lowest = presentVolatiles[0];
+      const hasWater = has(contents, 'water') && lowest.id !== 'water';
+      const triggerC = lowest.boilC;
+      if (temperatureC >= triggerC) {
+        return {
+          reaction: {
+            id: `rx-distillation-${lowest.id}`,
+            experimentId: lowest.id === 'ethanol' && hasWater ? 'exp-distillation' : undefined,
+            title: hasWater
+              ? `Дистилятсияи омехтаи ${lowest.name} ва об`
+              : `Дистилятсия ва тозакунии ${lowest.name}`,
+            equation: hasWater
+              ? `${lowest.formula}(моеъ, ${lowest.boilC}°C) + H₂O(100°C) → ${lowest.formula}(дистилят) + H₂O`
+              : `${lowest.formula}(моеъ) —(${lowest.boilC}°C)→ ${lowest.formula}(буғ) → ${lowest.formula}(дистиляти тоза)`,
+            reactantsSummary,
+            products: hasWater
+              ? [`Дистиляти тозаи ${lowest.name} (${lowest.formula}) дар колбаи қабулкунанда`, 'Оби боқимонда дар колба (H₂O)']
+              : [`Дистиляти тозашудаи ${lowest.name} (${lowest.formula})`],
+            scientificExplanation: `Дар ҳарорати ${Math.round(temperatureC)}°C ҷузъи зудбухортарин — ${lowest.name} (t_ҷӯшиш ≈ ${lowest.boilC}°C) ба буғ табдил ёфта, тавассути конденсатори Либих хунук мешавад ва ба колбаи Эрленмейер қатра-қатра ҷамъ мегардад.`,
+            conclusion: `Тавассути дистилятсия ${lowest.name} бо самаранокӣ ҷудо ва тоза карда шуд.`,
+            visual: {
+              solutionColor: baseVisual.solutionColor,
+              solutionOpacity: Math.max(0.45, baseVisual.solutionOpacity),
+              hasBubbles: true,
+              bubbleColor: '#f8fafc',
+              bubbleIntensity: 0.88,
+              hasPrecipitate: false,
+              hasVapor: true,
+              vaporColor: '#e0f2fe',
+              hasFlame: false,
+              distillateCollected: true,
+              distillateColor: lowest.color,
+            },
+          },
           visual: {
-            solutionColor: '#bae6fd',
-            solutionOpacity: 0.45,
+            solutionColor: baseVisual.solutionColor,
+            solutionOpacity: Math.max(0.45, baseVisual.solutionOpacity),
             hasBubbles: true,
             bubbleColor: '#f8fafc',
-            bubbleIntensity: 0.85,
+            bubbleIntensity: 0.88,
             hasPrecipitate: false,
             hasVapor: true,
             vaporColor: '#e0f2fe',
             hasFlame: false,
             distillateCollected: true,
-            distillateColor: '#e0f2fe',
+            distillateColor: lowest.color,
           },
-        },
-        visual: {
-          solutionColor: '#bae6fd',
-          solutionOpacity: 0.45,
-          hasBubbles: true,
-          bubbleColor: '#f8fafc',
-          bubbleIntensity: 0.85,
-          hasPrecipitate: false,
-          hasVapor: true,
-          vaporColor: '#e0f2fe',
-          hasFlame: false,
-          distillateCollected: true,
-          distillateColor: '#e0f2fe',
-        },
-        statusHint: 'Дистилятсия фаъол аст: буғи этанол конденсатсия шуда ҷамъ мешавад.',
+          statusHint: `Дистилятсия фаъол аст (${Math.round(temperatureC)}°C): ${lowest.name} конденсатсия шуда ба колбаи рост мерезад!`,
+        };
+      }
+      return {
+        reaction: null,
+        visual: baseVisual,
+        statusHint: `Гармкуниро фаъол кунед: барои ҷудокунии ${lowest.name} ҳароратро то ≥ ${triggerC}°C расонед (ҳозир ${Math.round(temperatureC)}°C).`,
       };
     }
-    return {
-      reaction: null,
-      visual: baseVisual,
-      statusHint: 'Барои оғози дистилятсия ҳароратро то ≥ 78°C гарм кунед.',
-    };
   }
 
   // 2. Эстерификатсия (Experiment 3): acetic_acid + ethanol (+ optional sulfuric_acid)
@@ -509,6 +715,8 @@ export function evaluateReaction({
             bubbleIntensity: 0.75,
             hasPrecipitate: true,
             precipitateColor: '#f1f5f9',
+            hasSaltCrystals: true,
+            saltColor: '#f8fafc',
             hasVapor: true,
             vaporColor: '#ffffff',
             hasFlame: false,
@@ -522,6 +730,8 @@ export function evaluateReaction({
           bubbleIntensity: 0.75,
           hasPrecipitate: true,
           precipitateColor: '#f1f5f9',
+          hasSaltCrystals: true,
+          saltColor: '#f8fafc',
           hasVapor: true,
           vaporColor: '#ffffff',
           hasFlame: false,
@@ -564,6 +774,9 @@ export function evaluateReaction({
             hasVapor: true,
             vaporColor: '#fef3c7',
             hasFlame: false,
+            emittedGas: 'hbr',
+            gasFlammable: false,
+            gasColor: '#fef3c7',
           },
         },
         visual: {
@@ -576,6 +789,9 @@ export function evaluateReaction({
           hasVapor: true,
           vaporColor: '#fef3c7',
           hasFlame: false,
+          emittedGas: 'hbr',
+          gasFlammable: false,
+          gasColor: '#fef3c7',
         },
         statusHint: 'Бромбензол ва гази HBr ҳосил шуд!',
       };
@@ -588,12 +804,16 @@ export function evaluateReaction({
     };
   }
 
-  // 8b. Карбиди калсий + Об -> Ҳосилшавии ацетилен
-  if (has(contents, 'calcium_carbide') && has(contents, 'water')) {
+  // 8b. Карбиди калсий + Об ё HCl -> Ҳосилшавии ацетилен (ва сӯхтан бо гугирдчӯб)
+  if (has(contents, 'calcium_carbide') && (has(contents, 'water') || has(contents, 'hydrochloric_acid'))) {
+    const heatedIntensified = isHeating || temperatureC >= 40;
+    const withHCl = has(contents, 'hydrochloric_acid');
+
     if (has(contents, 'bromine_water')) {
       return {
         reaction: {
           id: 'rx-carbide-water-br2',
+          experimentId: 'exp-acetylene-carbide',
           title: 'Ҳосилшавии ацетилен аз карбиди калсий ва берангшавии оби бром',
           equation: 'CaC₂ + 2H₂O → C₂H₂↑ + Ca(OH)₂ ;  C₂H₂ + 2Br₂ → CHBr₂–CHBr₂',
           reactantsSummary,
@@ -611,12 +831,20 @@ export function evaluateReaction({
             solutionOpacity: 0.68,
             hasBubbles: true,
             bubbleColor: '#ffffff',
-            bubbleIntensity: 0.9,
+            bubbleIntensity: heatedIntensified ? 1.0 : 0.9,
             hasPrecipitate: true,
             precipitateColor: '#e2e8f0',
+            hasSolidChunks: true,
+            solidColor: '#475569',
+            hasSaltCrystals: true,
+            saltColor: '#f8fafc',
             hasVapor: true,
             vaporColor: '#f8fafc',
-            hasFlame: false,
+            hasFlame: isIgnited,
+            flameColor: '#fbbf24',
+            emittedGas: 'acetylene',
+            gasFlammable: true,
+            gasColor: '#f8fafc',
           },
           exothermicDeltaC: 18,
         },
@@ -625,58 +853,157 @@ export function evaluateReaction({
           solutionOpacity: 0.68,
           hasBubbles: true,
           bubbleColor: '#ffffff',
-          bubbleIntensity: 0.9,
+          bubbleIntensity: heatedIntensified ? 1.0 : 0.9,
           hasPrecipitate: true,
           precipitateColor: '#e2e8f0',
+          hasSolidChunks: true,
+          solidColor: '#475569',
+          hasSaltCrystals: true,
+          saltColor: '#f8fafc',
           hasVapor: true,
           vaporColor: '#f8fafc',
-          hasFlame: false,
+          hasFlame: isIgnited,
+          flameColor: '#fbbf24',
+          emittedGas: 'acetylene',
+          gasFlammable: true,
+          gasColor: '#f8fafc',
         },
-        statusHint: 'Ацетилен ҷудо шуда, оби бромро беранг кард!',
+        statusHint: isIgnited
+          ? 'Ацетилени изофӣ бо алангаи равшан месӯзад ва оби бром беранг шуд!'
+          : 'Ацетилен ҷудо шуда, оби бромро беранг кард!',
+      };
+    }
+
+    if (isIgnited) {
+      return {
+        reaction: {
+          id: 'rx-calcium-carbide-acetylene-burn',
+          experimentId: 'exp-acetylene-carbide',
+          title: 'Ҳосилшавӣ ва сӯхтани гази ацетилен аз карбиди калсий',
+          equation: withHCl
+            ? 'CaC₂ + 2HCl → C₂H₂↑ + CaCl₂ ;  2C₂H₂ + 5O₂ → 4CO₂ + 2H₂O + Q'
+            : 'CaC₂ + 2H₂O → C₂H₂↑ + Ca(OH)₂↓ ;  2C₂H₂ + 5O₂ → 4CO₂ + 2H₂O + Q',
+          reactantsSummary: [...reactantsSummary, 'Оксигени ҳаво (O₂)'],
+          products: [
+            'Гази ацетилен (C₂H₂↑) — дар ҳаво сӯхта истодааст',
+            withHCl ? 'Намаки хлориди калсий (CaCl₂)' : 'Гидроксиди калсий — таҳшини сафед Ca(OH)₂↓',
+            'Гази карбон (CO₂) ва буғи об (H₂O)',
+          ],
+          scientificExplanation:
+            'Карбиди калсий бо об (ё кислотаи хлорид) реаксия карда гази ацетилен (C₂H₂) мебарорад; ҳангоми гарм кардан бо спиртовка ҷудошавии газ боз ҳам меафзояд ва бо наздик кардани гугирдчӯб ацетилен бо алангаи дурахшони зард-норинҷӣ оташ мегирад.',
+          conclusion:
+            'Алангаи дурахшон хориҷшавии гази сӯзандаи ацетиленро (C₂H₂) пурра тасдиқ мекунад.',
+          visual: {
+            solutionColor: withHCl ? '#e0f2fe' : '#e2e8f0',
+            solutionOpacity: withHCl ? 0.52 : 0.78,
+            hasBubbles: true,
+            bubbleColor: '#ffffff',
+            bubbleIntensity: 1.0,
+            hasPrecipitate: !withHCl,
+            precipitateColor: '#f8fafc',
+            hasSolidChunks: true,
+            solidColor: '#475569',
+            hasSaltCrystals: true,
+            saltColor: '#f8fafc',
+            hasVapor: true,
+            vaporColor: '#e2e8f0',
+            hasFlame: true,
+            flameColor: '#fbbf24',
+            emittedGas: 'acetylene',
+            gasFlammable: true,
+            gasColor: '#f8fafc',
+          },
+          exothermicDeltaC: 25,
+        },
+        visual: {
+          solutionColor: withHCl ? '#e0f2fe' : '#e2e8f0',
+          solutionOpacity: withHCl ? 0.52 : 0.78,
+          hasBubbles: true,
+          bubbleColor: '#ffffff',
+          bubbleIntensity: 1.0,
+          hasPrecipitate: !withHCl,
+          precipitateColor: '#f8fafc',
+          hasSolidChunks: true,
+          solidColor: '#475569',
+          hasSaltCrystals: true,
+          saltColor: '#f8fafc',
+          hasVapor: true,
+          vaporColor: '#e2e8f0',
+          hasFlame: true,
+          flameColor: '#fbbf24',
+          emittedGas: 'acetylene',
+          gasFlammable: true,
+          gasColor: '#f8fafc',
+        },
+        statusHint: 'Гази ацетилен (C₂H₂) бо гугирдчӯб оташ гирифта, бо алангаи дурахшон месӯзад!',
       };
     }
 
     return {
       reaction: {
-        id: 'rx-calcium-carbide-water',
-        title: 'Ҳосилшавии ацетилен аз карбиди калсий',
-        equation: 'CaC₂ + 2H₂O → C₂H₂↑ + Ca(OH)₂↓ + Q',
+        id: withHCl ? 'rx-calcium-carbide-hcl' : 'rx-calcium-carbide-water',
+        experimentId: 'exp-acetylene-carbide',
+        title: withHCl
+          ? 'Ҳосилшавии ацетилен ва намаки CaCl₂ аз карбиди калсий'
+          : 'Ҳосилшавии ацетилен аз карбиди калсий',
+        equation: withHCl
+          ? 'CaC₂ + 2HCl → C₂H₂↑ + CaCl₂ (намак) + Q'
+          : 'CaC₂ + 2H₂O → C₂H₂↑ + Ca(OH)₂↓ + Q',
         reactantsSummary,
         products: [
           'Гази ацетилен (C₂H₂↑)',
-          'Гидроксиди калсий (Ca(OH)₂ — маҳлули ширмонанди сафед)',
+          withHCl
+            ? 'Хлориди калсий (намаки сафеди CaCl₂)'
+            : 'Гидроксиди калсий (Ca(OH)₂ — маҳлули ширмонанди сафед)',
         ],
-        scientificExplanation:
-          'Карбиди калсий бо об фавран ба реаксияи гидролиз дохил шуда, гази беранги ацетиленро бо ҳубобчаҳои зиёд ва ҷудошавии гармӣ хориҷ мекунад; дар зарф суспензияи сафеди Ca(OH)₂ боқӣ мемонад.',
+        scientificExplanation: withHCl
+          ? 'Карбиди калсий бо кислотаи хлорид бошиддат таъсир карда, гази ацетилен (C₂H₂) ва намаки хлориди калсий (CaCl₂) ҳосил мекунад.'
+          : 'Карбиди калсий бо об ба реаксияи гидролиз дохил шуда, гази ацетиленро бо ҳубобчаҳои зиёд хориҷ мекунад (гармкунӣ суръати хориҷшавиро боз ҳам метезонад). Гази ацетилен тавассути найчаи газгузар баромада, бо гугирдчӯб оташ мегирад.',
         conclusion:
           'Гидролизи карбиди калсий усули асосии лаборатории ба даст овардани ацетилен мебошад.',
         visual: {
-          solutionColor: '#e2e8f0',
-          solutionOpacity: 0.78,
+          solutionColor: withHCl ? '#e0f2fe' : '#e2e8f0',
+          solutionOpacity: withHCl ? 0.52 : 0.78,
           hasBubbles: true,
           bubbleColor: '#ffffff',
-          bubbleIntensity: 0.95,
-          hasPrecipitate: true,
+          bubbleIntensity: heatedIntensified ? 1.0 : 0.9,
+          hasPrecipitate: !withHCl,
           precipitateColor: '#f8fafc',
+          hasSolidChunks: true,
+          solidColor: '#475569',
+          hasSaltCrystals: true,
+          saltColor: '#f8fafc',
           hasVapor: true,
           vaporColor: '#f1f5f9',
           hasFlame: false,
+          emittedGas: 'acetylene',
+          gasFlammable: true,
+          gasColor: '#f8fafc',
         },
-        exothermicDeltaC: 20,
+        exothermicDeltaC: heatedIntensified ? 25 : 18,
       },
       visual: {
-        solutionColor: '#e2e8f0',
-        solutionOpacity: 0.78,
+        solutionColor: withHCl ? '#e0f2fe' : '#e2e8f0',
+        solutionOpacity: withHCl ? 0.52 : 0.78,
         hasBubbles: true,
         bubbleColor: '#ffffff',
-        bubbleIntensity: 0.95,
-        hasPrecipitate: true,
+        bubbleIntensity: heatedIntensified ? 1.0 : 0.9,
+        hasPrecipitate: !withHCl,
         precipitateColor: '#f8fafc',
+        hasSolidChunks: true,
+        solidColor: '#475569',
+        hasSaltCrystals: true,
+        saltColor: '#f8fafc',
         hasVapor: true,
         vaporColor: '#f1f5f9',
         hasFlame: false,
+        emittedGas: 'acetylene',
+        gasFlammable: true,
+        gasColor: '#f8fafc',
       },
-      statusHint: 'Реаксияи бошиддат: гази ацетилен (C₂H₂↑) ва Ca(OH)₂ ҳосил шуда истодаанд!',
+      statusHint: heatedIntensified
+        ? 'Реаксияи бошиддат бо гармкунӣ: гази ацетилен (C₂H₂↑) аз найчаи газгузар хориҷ мешавад! Бо «Гугирдчӯб» бисӯзонед.'
+        : 'Гази ацетилен (C₂H₂↑) ҳосил мешавад! «Найчаи газгузар»-ро пайваст кунед ё бо «Гугирдчӯб» санҷед.',
     };
   }
 
@@ -715,56 +1042,177 @@ export function evaluateReaction({
     };
   }
 
-  // 10. Сӯхтани этанол ё метанол (Experiment 1)
+  // 10. Сӯхтани спиртҳо ва моддаҳои оташгиранда (бо гармӣ ё гугирдчӯб)
   if (
-    (has(contents, 'ethanol') || has(contents, 'methanol') || has(contents, 'propanol')) &&
+    (has(contents, 'ethanol') ||
+      has(contents, 'methanol') ||
+      has(contents, 'propanol') ||
+      has(contents, 'acetone') ||
+      has(contents, 'benzene') ||
+      has(contents, 'hexane') ||
+      has(contents, 'acetylene') ||
+      has(contents, 'ethylene') ||
+      has(contents, 'methane')) &&
     ids.size === 1 &&
-    (isHeating || temperatureC >= 75)
+    (isIgnited || isHeating || temperatureC >= 75)
   ) {
-    const isMeth = has(contents, 'methanol');
-    const isProp = has(contents, 'propanol');
-    const name = isMeth ? 'метанол' : isProp ? 'пропанол' : 'этанол';
-    const eq = isMeth
-      ? '2CH₃OH + 3O₂ → 2CO₂ + 4H₂O + Q'
-      : isProp
-        ? '2C₃H₇OH + 9O₂ → 6CO₂ + 8H₂O + Q'
-        : 'C₂H₅OH + 3O₂ → 2CO₂ + 3H₂O + Q';
+    const fuelMap: Record<string, { name: string; eq: string; flame: string }> = {
+      methanol: { name: 'метанол', eq: '2CH₃OH + 3O₂ → 2CO₂ + 4H₂O + Q', flame: '#38bdf8' },
+      propanol: { name: 'пропанол', eq: '2C₃H₇OH + 9O₂ → 6CO₂ + 8H₂O + Q', flame: '#60a5fa' },
+      ethanol: { name: 'этанол', eq: 'C₂H₅OH + 3O₂ → 2CO₂ + 3H₂O + Q', flame: '#38bdf8' },
+      acetone: { name: 'ацетон', eq: 'CH₃COCH₃ + 4O₂ → 3CO₂ + 3H₂O + Q', flame: '#f59e0b' },
+      benzene: { name: 'бензол', eq: '2C₆H₆ + 15O₂ → 12CO₂ + 6H₂O + Q', flame: '#f97316' },
+      hexane: { name: 'гексан', eq: '2C₆H₁₄ + 19O₂ → 12CO₂ + 14H₂O + Q', flame: '#fb923c' },
+      acetylene: { name: 'ацетилен', eq: '2C₂H₂ + 5O₂ → 4CO₂ + 2H₂O + Q', flame: '#fbbf24' },
+      ethylene: { name: 'этилен', eq: 'C₂H₄ + 3O₂ → 2CO₂ + 2H₂O + Q', flame: '#f59e0b' },
+      methane: { name: 'метан', eq: 'CH₄ + 2O₂ → CO₂ + 2H₂O + Q', flame: '#38bdf8' },
+    };
+    const key = contents[0]?.substanceId || 'ethanol';
+    const f = fuelMap[key] || fuelMap.ethanol;
+    const gasKind =
+      key === 'acetylene' || key === 'ethylene' || key === 'methane' ? key : null;
+
     return {
       reaction: {
-        id: `rx-combustion-${name}`,
-        experimentId: has(contents, 'ethanol') ? 'exp-ethanol-combustion' : undefined,
-        title: `Сӯхтани ${name}`,
-        equation: eq,
+        id: `rx-combustion-${key}`,
+        experimentId: key === 'ethanol' ? 'exp-ethanol-combustion' : undefined,
+        title: `Сӯхтани ${f.name}`,
+        equation: f.eq,
         reactantsSummary: [...reactantsSummary, 'Оксигени ҳаво (O₂)'],
         products: ['Гази карбон (CO₂)', 'Буғи об (H₂O)', 'Энергияи гармӣ (Q)'],
-        scientificExplanation: `Ҳангоми расидан ба ҳарорати алангагирӣ ${name} бо оксигени ҳаво ба пуррагӣ оксид шуда, бо алангаи кабуди тоза месӯзад.`,
-        conclusion: `Сӯхтани пурраи ${name} гази карбон, буғи об ва гармӣ ҳосил мекунад.`,
+        scientificExplanation: `Ҳангоми алангагирӣ ${f.name} бо оксигени ҳаво оксид шуда, алангаи хос ва гармии зиёд ҷудо мекунад.`,
+        conclusion: `Сӯхтани ${f.name} гази карбон, буғи об ва гармӣ ҳосил мекунад.`,
         visual: {
-          solutionColor: '#bae6fd',
-          solutionOpacity: 0.35,
+          solutionColor: baseVisual.solutionColor,
+          solutionOpacity: 0.38,
           hasBubbles: true,
           bubbleColor: '#e0f2fe',
-          bubbleIntensity: 0.4,
+          bubbleIntensity: 0.45,
           hasPrecipitate: false,
           hasVapor: true,
           vaporColor: '#e2e8f0',
           hasFlame: true,
-          flameColor: '#38bdf8',
+          flameColor: f.flame,
+          emittedGas: gasKind,
+          gasFlammable: Boolean(gasKind),
         },
       },
       visual: {
-        solutionColor: '#bae6fd',
-        solutionOpacity: 0.35,
+        solutionColor: baseVisual.solutionColor,
+        solutionOpacity: 0.38,
         hasBubbles: true,
         bubbleColor: '#e0f2fe',
-        bubbleIntensity: 0.4,
+        bubbleIntensity: 0.45,
         hasPrecipitate: false,
         hasVapor: true,
         vaporColor: '#e2e8f0',
         hasFlame: true,
-        flameColor: '#38bdf8',
+        flameColor: f.flame,
+        emittedGas: gasKind,
+        gasFlammable: Boolean(gasKind),
       },
-      statusHint: `Сӯхтани ${name} бо алангаи кабуди равшан идома дорад!`,
+      statusHint: `Сӯхтани ${f.name} бо алангаи равшан идома дорад!`,
+    };
+  }
+
+  // 10b. Агар танҳо гази сӯзанда дар зарф бе сӯхтан бошад -> ба найчаи газгузар равон мешавад
+  if (
+    (has(contents, 'acetylene') || has(contents, 'ethylene') || has(contents, 'methane')) &&
+    ids.size === 1
+  ) {
+    const gasKind = has(contents, 'acetylene')
+      ? 'acetylene'
+      : has(contents, 'ethylene')
+        ? 'ethylene'
+        : 'methane';
+    return {
+      reaction: null,
+      visual: {
+        ...baseVisual,
+        hasVapor: true,
+        vaporColor: '#f8fafc',
+        emittedGas: gasKind,
+        gasFlammable: true,
+      },
+      statusHint: 'Дар зарф гази сӯзанда мавҷуд аст. Бо «Найчаи газгузар» ва «Гугирдчӯб» сӯзонидани онро санҷед.',
+    };
+  }
+
+  // 10c. Филтратсия (Дастгоҳи филтратсия) ва Воронкаи ҷудокунӣ
+  if (
+    equipmentId === 'filtration_apparatus' &&
+    (has(contents, 'starch') ||
+      has(contents, 'calcium_carbide') ||
+      has(contents, 'copper_oxide') ||
+      has(contents, 'copper_hydroxide') ||
+      has(contents, 'fats'))
+  ) {
+    return {
+      reaction: {
+        id: 'rx-filtration-separation',
+        title: 'Филтр кардани суспензия ва ҷудокунии таҳшин',
+        equation: 'Суспензия (таҳшин + маҳлул) —(коғази филтр)→ Таҳшин (дар филтр) + Филтрати шаффоф',
+        reactantsSummary,
+        products: ['Таҳшини сахт дар коғази филтр', 'Филтрати шаффоф дар стакани қабулкунанда'],
+        scientificExplanation:
+          'Зарраҳои сахти ҳалнашаванда дар сӯрохиҳои коғази филтр боқӣ мемонанд ва моеъи шаффоф қатра-қатра ба стакани поёнӣ мечакад.',
+        conclusion: 'Ҷудокунии механикии фазаи сахт аз моеъ бо муваффақият анҷом ёфт.',
+        visual: {
+          solutionColor: '#e0f2fe',
+          solutionOpacity: 0.42,
+          hasBubbles: false,
+          hasPrecipitate: true,
+          precipitateColor: '#f8fafc',
+          hasVapor: false,
+          hasFlame: false,
+        },
+      },
+      visual: {
+        solutionColor: '#e0f2fe',
+        solutionOpacity: 0.42,
+        hasBubbles: false,
+        hasPrecipitate: true,
+        precipitateColor: '#f8fafc',
+        hasVapor: false,
+        hasFlame: false,
+      },
+      statusHint: 'Филтратсия фаъол аст: филтрати шаффоф ба стакан мечакад!',
+    };
+  }
+
+  if (
+    equipmentId === 'separatory_funnel' &&
+    has(contents, 'water') &&
+    (has(contents, 'benzene') || has(contents, 'hexane') || has(contents, 'fats'))
+  ) {
+    return {
+      reaction: {
+        id: 'rx-separatory-layers',
+        title: 'Ҷудошавии моеъҳои омехтанашаванда дар воронкаи ҷудокунӣ',
+        equation: 'Қабати органикӣ (боло, ρ < 1) + Қабати обӣ (поён, ρ = 1.0)',
+        reactantsSummary,
+        products: ['Қабати болоии органикӣ', 'Қабати поёнии обӣ'],
+        scientificExplanation:
+          'Карбогидридҳо ва равғанҳо дар об ҳал намешаванд ва зичии камтар доранд, бинобар ин ду қабати равшан ҷудо мешаванд.',
+        conclusion: 'Бо кушодани крани воронка қабати поёниро ба зарфи дигар рехтан мумкин аст.',
+        visual: {
+          solutionColor: '#fef08a',
+          solutionOpacity: 0.62,
+          hasBubbles: false,
+          hasPrecipitate: false,
+          hasVapor: false,
+          hasFlame: false,
+        },
+      },
+      visual: {
+        solutionColor: '#fef08a',
+        solutionOpacity: 0.62,
+        hasBubbles: false,
+        hasPrecipitate: false,
+        hasVapor: false,
+        hasFlame: false,
+      },
+      statusHint: 'Ду қабати ҷудошуда ҳосил шуд! Барои рехтани қабат тугмаи интиқолро пахш кунед.',
     };
   }
 
@@ -810,6 +1258,7 @@ export function evaluateReaction({
   ) {
     const isForm = has(contents, 'formaldehyde');
     const isAcid = has(contents, 'formic_acid');
+    const gasOut = isForm || isAcid ? 'co2' : null;
     return {
       reaction: {
         id: 'rx-aldehyde-cuoh2',
@@ -838,6 +1287,8 @@ export function evaluateReaction({
           hasVapor: true,
           vaporColor: '#e2e8f0',
           hasFlame: false,
+          emittedGas: gasOut,
+          gasFlammable: false,
         },
       },
       visual: {
@@ -851,6 +1302,8 @@ export function evaluateReaction({
         hasVapor: true,
         vaporColor: '#e2e8f0',
         hasFlame: false,
+        emittedGas: gasOut,
+        gasFlammable: false,
       },
       statusHint: 'Таҳшини сурхи хиштии Cu₂O ҳосил шуд!',
     };
@@ -929,7 +1382,7 @@ export function evaluateReaction({
     };
   }
 
-  // E. Безараргардонии кислотаҳои органикӣ бо NaOH
+  // E. Безараргардонии кислотаҳои органикӣ бо NaOH -> Намакҳои органикӣ
   if (
     (has(contents, 'acetic_acid') || has(contents, 'formic_acid') || has(contents, 'citric_acid')) &&
     has(contents, 'naoh')
@@ -939,26 +1392,34 @@ export function evaluateReaction({
       : has(contents, 'formic_acid')
         ? 'Кислотаи формиат'
         : 'Кислотаи лимӯ';
-    const eq = has(contents, 'acetic_acid')
-      ? 'CH₃COOH + NaOH → CH₃COONa + H₂O'
+    const saltName = has(contents, 'acetic_acid')
+      ? 'Ацетати натрий (CH₃COONa)'
       : has(contents, 'formic_acid')
-        ? 'HCOOH + NaOH → HCOONa + H₂O'
-        : 'C₆H₈O₇ + 3NaOH → Na₃C₆H₅O₇ + 3H₂O';
+        ? 'Формиати натрий (HCOONa)'
+        : 'Цитрати натрий (Na₃C₆H₅O₇)';
+    const eq = has(contents, 'acetic_acid')
+      ? 'CH₃COOH + NaOH → CH₃COONa (намак) + H₂O + Q'
+      : has(contents, 'formic_acid')
+        ? 'HCOOH + NaOH → HCOONa (намак) + H₂O + Q'
+        : 'C₆H₈O₇ + 3NaOH → Na₃C₆H₅O₇ (намак) + 3H₂O + Q';
     return {
       reaction: {
         id: 'rx-acid-base',
-        title: `Безараргардонии ${acidName} бо ишқор`,
+        title: `Безараргардонии ${acidName} бо ишқор — ҳосилшавии намак`,
         equation: eq,
         reactantsSummary,
-        products: ['Намаки органикии натрий', 'Об (H₂O)', 'Гармии реаксия'],
+        products: [saltName, 'Об (H₂O)', 'Гармии реаксия (Q)'],
         scientificExplanation:
-          'Кислотаи карбонӣ бо гидроксиди натрий ба реаксияи безараргардонӣ ворид шуда, намаки ҳалшаванда ва об ҳосил мекунад.',
-        conclusion: 'Реаксияи безараргардонӣ бо ҷудошавии гармии сабук анҷом ёфт.',
+          `Кислотаи карбонӣ бо гидроксиди натрий ба реаксияи безараргардонӣ ворид шуда, кристаллҳои намаки ${saltName} ва обро ҳосил мекунад (ҳангоми гарм кардан кристаллҳои намак боз ҳам равшантар мешаванд).`,
+        conclusion: `Реаксияи безараргардонӣ бо ҳосилшавии намаки ${saltName} анҷом ёфт.`,
         visual: {
           solutionColor: '#e0f2fe',
-          solutionOpacity: 0.42,
-          hasBubbles: false,
-          hasPrecipitate: false,
+          solutionOpacity: 0.44,
+          hasBubbles: temperatureC >= 95,
+          hasPrecipitate: temperatureC >= 55,
+          precipitateColor: '#ffffff',
+          hasSaltCrystals: true,
+          saltColor: '#ffffff',
           hasVapor: temperatureC > 55,
           vaporColor: '#e2e8f0',
           hasFlame: false,
@@ -967,14 +1428,592 @@ export function evaluateReaction({
       },
       visual: {
         solutionColor: '#e0f2fe',
-        solutionOpacity: 0.42,
-        hasBubbles: false,
-        hasPrecipitate: false,
+        solutionOpacity: 0.44,
+        hasBubbles: temperatureC >= 95,
+        hasPrecipitate: temperatureC >= 55,
+        precipitateColor: '#ffffff',
+        hasSaltCrystals: true,
+        saltColor: '#ffffff',
         hasVapor: temperatureC > 55,
         vaporColor: '#e2e8f0',
         hasFlame: false,
       },
-      statusHint: 'Реаксияи безараргардонӣ ба анҷом расид (намак ва об ҳосил шуд).',
+      statusHint: `Намаки ${saltName} ва об ҳосил шуд!`,
+    };
+  }
+
+  // F. Реаксияи «Оинаи нуқрагӣ» бо реактиви Толленс ([Ag(NH₃)₂]OH)
+  if (
+    (has(contents, 'glucose') ||
+      has(contents, 'formaldehyde') ||
+      has(contents, 'acetaldehyde') ||
+      has(contents, 'formic_acid')) &&
+    has(contents, 'tollens_reagent')
+  ) {
+    if (temperatureC >= 55) {
+      const subName = has(contents, 'glucose')
+        ? 'Глюкоза'
+        : has(contents, 'formaldehyde')
+          ? 'Формальдегид'
+          : has(contents, 'acetaldehyde')
+            ? 'Ацетальдегид'
+            : 'Кислотаи формиат';
+      const eq = has(contents, 'glucose')
+        ? 'C₆H₁₂O₆ + Ag₂O(NH₃) → C₆H₁₂O₇ + 2Ag↓ (оинаи нуқрагӣ)'
+        : has(contents, 'formaldehyde')
+          ? 'HCHO + 2[Ag(NH₃)₂]OH → HCOONH₄ + 2Ag↓ + 3NH₃ + H₂O'
+          : has(contents, 'acetaldehyde')
+            ? 'CH₃CHO + 2[Ag(NH₃)₂]OH → CH₃COONH₄ + 2Ag↓ + 3NH₃ + H₂O'
+            : 'HCOOH + Ag₂O(NH₃) → CO₂↑ + 2Ag↓ + H₂O';
+      return {
+        reaction: {
+          id: 'rx-silver-mirror',
+          title: `Реаксияи «Оинаи нуқрагӣ» (${subName})`,
+          equation: eq,
+          reactantsSummary,
+          products: [
+            'Нуқраи металлии дурахшон (2Ag↓ дар девори шиша)',
+            'Намаки аммонии кислотаи органикӣ',
+          ],
+          scientificExplanation:
+            'Гурӯҳи алдегидии –CHO дар гармӣ (55–75°C) иони нуқраи [Ag(NH₃)₂]⁺-ро то нуқраи холиси металлӣ барқарор мекунад, ки он дар девори шиша қабати дурахшони оинаро месозад.',
+          conclusion: 'Пайдоиши оинаи нуқрагӣ мавҷудияти гурӯҳи алдегидиро исбот намуд.',
+          visual: {
+            solutionColor: '#94a3b8',
+            solutionOpacity: 0.48,
+            hasBubbles: has(contents, 'formic_acid'),
+            hasPrecipitate: true,
+            precipitateColor: '#e2e8f0',
+            hasSilverMirror: true,
+            hasSaltCrystals: true,
+            saltColor: '#f8fafc',
+            hasVapor: true,
+            vaporColor: '#e2e8f0',
+            hasFlame: false,
+          },
+        },
+        visual: {
+          solutionColor: '#94a3b8',
+          solutionOpacity: 0.48,
+          hasBubbles: has(contents, 'formic_acid'),
+          hasPrecipitate: true,
+          precipitateColor: '#e2e8f0',
+          hasSilverMirror: true,
+          hasSaltCrystals: true,
+          saltColor: '#f8fafc',
+          hasVapor: true,
+          vaporColor: '#e2e8f0',
+          hasFlame: false,
+        },
+        statusHint: 'Дар девори зарф қабати дурахшони «Оинаи нуқрагӣ» (Ag↓) ҳосил шуд!',
+      };
+    }
+    return {
+      reaction: null,
+      visual: baseVisual,
+      statusHint: 'Барои реаксияи «Оинаи нуқрагӣ» зарфро мулоим то ≥ 55°C гарм кунед.',
+    };
+  }
+
+  // G. Кислотаҳо + Гидрокарбонати натрий (NaHCO₃) -> Намак + CO₂↑ + H₂O
+  if (
+    (has(contents, 'acetic_acid') ||
+      has(contents, 'formic_acid') ||
+      has(contents, 'citric_acid') ||
+      has(contents, 'hydrochloric_acid') ||
+      has(contents, 'sulfuric_acid')) &&
+    has(contents, 'sodium_bicarbonate')
+  ) {
+    const isHCl = has(contents, 'hydrochloric_acid');
+    const isH2SO4 = has(contents, 'sulfuric_acid');
+    const isCitric = has(contents, 'citric_acid');
+    const isFormic = has(contents, 'formic_acid');
+
+    const saltFormula = isHCl
+      ? 'NaCl (намаки ошӣ)'
+      : isH2SO4
+        ? 'Na₂SO₄ (сулфати натрий)'
+        : isCitric
+          ? 'Na₃C₆H₅O₇ (цитрати натрий)'
+          : isFormic
+            ? 'HCOONa (формиати натрий)'
+            : 'CH₃COONa (ацетати натрий)';
+    const eq = isHCl
+      ? 'HCl + NaHCO₃ → NaCl (намак) + CO₂↑ + H₂O'
+      : isH2SO4
+        ? 'H₂SO₄ + 2NaHCO₃ → Na₂SO₄ (намак) + 2CO₂↑ + 2H₂O'
+        : isCitric
+          ? 'C₆H₈O₇ + 3NaHCO₃ → Na₃C₆H₅O₇ (намак) + 3CO₂↑ + 3H₂O'
+          : isFormic
+            ? 'HCOOH + NaHCO₃ → HCOONa (намак) + CO₂↑ + H₂O'
+            : 'CH₃COOH + NaHCO₃ → CH₃COONa (намак) + CO₂↑ + H₂O';
+
+    return {
+      reaction: {
+        id: 'rx-acid-bicarbonate',
+        title: `Таъсири кислота бо сода (NaHCO₃) — ҳосилшавии ${saltFormula} ва CO₂↑`,
+        equation: eq,
+        reactantsSummary,
+        products: [
+          `Намаки кристаллӣ: ${saltFormula}`,
+          'Гази карбон (CO₂↑) — ҷӯшиши бошиддат',
+          'Об (H₂O)',
+        ],
+        scientificExplanation:
+          `Кислота бо гидрокарбонати натрий фавран реаксия карда, кислотаи ноустувори карбонатро медиҳад, ки он ба об ва гази карбон (CO₂↑) таҷзия мешавад; дар маҳлул намаки ${saltFormula} ҳосил мегардад.`,
+        conclusion: `Намаки ${saltFormula} ва гази сӯзишнашавандаи CO₂↑ ҳосил шуданд.`,
+        visual: {
+          solutionColor: '#e0f2fe',
+          solutionOpacity: 0.48,
+          hasBubbles: true,
+          bubbleColor: '#ffffff',
+          bubbleIntensity: 1.0,
+          hasPrecipitate: false,
+          hasSolidChunks: false,
+          hasSaltCrystals: true,
+          saltColor: '#ffffff',
+          hasVapor: true,
+          vaporColor: '#f8fafc',
+          hasFlame: false,
+          emittedGas: 'co2',
+          gasFlammable: false,
+          gasColor: '#f8fafc',
+        },
+      },
+      visual: {
+        solutionColor: '#e0f2fe',
+        solutionOpacity: 0.48,
+        hasBubbles: true,
+        bubbleColor: '#ffffff',
+        bubbleIntensity: 1.0,
+        hasPrecipitate: false,
+        hasSolidChunks: false,
+        hasSaltCrystals: true,
+        saltColor: '#ffffff',
+        hasVapor: true,
+        vaporColor: '#f8fafc',
+        hasFlame: false,
+        emittedGas: 'co2',
+        gasFlammable: false,
+        gasColor: '#f8fafc',
+      },
+      statusHint: `Ҷӯшиши бошиддат (CO₂↑) ва намаки ${saltFormula} ҳосил шуд!`,
+    };
+  }
+
+  // H. Безараргардонии кислотаи хлорид бо ишқор (HCl + NaOH → NaCl + H₂O)
+  if (has(contents, 'hydrochloric_acid') && has(contents, 'naoh')) {
+    return {
+      reaction: {
+        id: 'rx-hcl-naoh-salt',
+        title: 'Ҳосилшавии намаки ошӣ (NaCl) — HCl + NaOH',
+        equation: 'HCl + NaOH → NaCl (намаки ошӣ) + H₂O + Q',
+        reactantsSummary,
+        products: ['Хлориди натрий — намаки ошӣ (NaCl)', 'Об (H₂O)', 'Гармӣ (Q)'],
+        scientificExplanation:
+          'Кислотаи қавии хлорид бо ишқори NaOH ба реаксияи экзотермии безараргардонӣ ворид шуда, намаки ошӣ (NaCl) ва обро медиҳад. Ҳангоми бухор кардан кристаллҳои сафеди NaCl равшан намоён мешаванд.',
+        conclusion: 'Намаки хлориди натрий (NaCl) ва об ҳосил шуданд.',
+        visual: {
+          solutionColor: '#e0f2fe',
+          solutionOpacity: 0.42,
+          hasBubbles: temperatureC >= 95,
+          hasPrecipitate: temperatureC >= 60,
+          precipitateColor: '#ffffff',
+          hasSaltCrystals: true,
+          saltColor: '#ffffff',
+          hasVapor: temperatureC >= 55,
+          vaporColor: '#f8fafc',
+          hasFlame: false,
+        },
+        exothermicDeltaC: 15,
+      },
+      visual: {
+        solutionColor: '#e0f2fe',
+        solutionOpacity: 0.42,
+        hasBubbles: temperatureC >= 95,
+        hasPrecipitate: temperatureC >= 60,
+        precipitateColor: '#ffffff',
+        hasSaltCrystals: true,
+        saltColor: '#ffffff',
+        hasVapor: temperatureC >= 55,
+        vaporColor: '#f8fafc',
+        hasFlame: false,
+      },
+      statusHint: 'Намаки ошӣ (NaCl) ва об ҳосил шуд! Барои кристаллбандии пурра обро бухор кунед.',
+    };
+  }
+
+  // I. Натрийи металлӣ (Na) + Спиртҳо ё Об -> Ҳосилшавии гази гидроген H₂↑ ва алкоголят/ишқор
+  if (
+    has(contents, 'sodium_metal') &&
+    (has(contents, 'ethanol') || has(contents, 'methanol') || has(contents, 'propanol') || has(contents, 'water'))
+  ) {
+    const isWater = has(contents, 'water');
+    const isMethanol = has(contents, 'methanol');
+    const isPropanol = has(contents, 'propanol');
+    const eq = isWater
+      ? '2Na + 2H₂O → 2NaOH + H₂↑ + Q'
+      : isMethanol
+        ? '2CH₃OH + 2Na → 2CH₃ONa (намак/метилат) + H₂↑ + Q'
+        : isPropanol
+          ? '2C₃H₇OH + 2Na → 2C₃H₇ONa (пропилат) + H₂↑ + Q'
+          : '2C₂H₅OH + 2Na → 2C₂H₅ONa (этилат) + H₂↑ + Q';
+    const saltProduct = isWater
+      ? 'Гидроксиди натрий (NaOH)'
+      : isMethanol
+        ? 'Метилати натрий (CH₃ONa)'
+        : isPropanol
+          ? 'Пропилати натрий (C₃H₇ONa)'
+          : 'Этилати натрий (C₂H₅ONa)';
+
+    return {
+      reaction: {
+        id: isWater ? 'rx-sodium-water' : 'rx-sodium-alcohol',
+        title: isWater
+          ? 'Реаксияи бошиддати натрий бо об (H₂↑)'
+          : 'Реаксияи спирт бо натрийи металлӣ — ҳосилшавии алкоголят ва H₂↑',
+        equation: eq,
+        reactantsSummary,
+        products: [saltProduct, 'Гази гидроген (H₂↑ — оташгиранда)'],
+        scientificExplanation:
+          'Натрийи металлӣ атоми гидрогени гурӯҳи гидроксилии –OH-ро иваз карда, гази гидроген (H₂↑) ва намакмонанд — алкоголяти натрийро ҳосил мекунад. Гази H₂ аз найча баромада, бо гугирдчӯб оташ мегирад.',
+        conclusion: 'Ҷудошавии гази H₂↑ мавҷудияти гурӯҳи гидроксилиро исбот кард.',
+        visual: {
+          solutionColor: '#f1f5f9',
+          solutionOpacity: 0.56,
+          hasBubbles: true,
+          bubbleColor: '#ffffff',
+          bubbleIntensity: 1.0,
+          hasPrecipitate: false,
+          hasSolidChunks: true,
+          solidColor: '#cbd5e1',
+          hasSaltCrystals: true,
+          saltColor: '#ffffff',
+          hasVapor: true,
+          vaporColor: '#f8fafc',
+          hasFlame: isIgnited,
+          flameColor: '#60a5fa',
+          emittedGas: 'hydrogen',
+          gasFlammable: true,
+          gasColor: '#e0f2fe',
+        },
+        exothermicDeltaC: 35,
+      },
+      visual: {
+        solutionColor: '#f1f5f9',
+        solutionOpacity: 0.56,
+        hasBubbles: true,
+        bubbleColor: '#ffffff',
+        bubbleIntensity: 1.0,
+        hasPrecipitate: false,
+        hasSolidChunks: true,
+        solidColor: '#cbd5e1',
+        hasSaltCrystals: true,
+        saltColor: '#ffffff',
+        hasVapor: true,
+        vaporColor: '#f8fafc',
+        hasFlame: isIgnited,
+        flameColor: '#60a5fa',
+        emittedGas: 'hydrogen',
+        gasFlammable: true,
+        gasColor: '#e0f2fe',
+      },
+      statusHint: isIgnited
+        ? 'Гази гидроген (H₂) бо алангаи кабуд-равшан месӯзад!'
+        : `Гази гидроген (H₂↑) ва ${saltProduct} ҳосил мешавад! Бо «Гугирдчӯб» санҷед.`,
+    };
+  }
+
+  // J. Анилин + HCl -> Намаки хлориди фениламмоний
+  if (has(contents, 'aniline') && has(contents, 'hydrochloric_acid')) {
+    return {
+      reaction: {
+        id: 'rx-aniline-hcl',
+        title: 'Ҳосилшавии намаки анилин бо HCl',
+        equation: 'C₆H₅NH₂ + HCl → [C₆H₅NH₃]⁺Cl⁻↓ (хлориди фениламмоний)',
+        reactantsSummary,
+        products: ['Намаки кристаллии хлориди фениламмоний ([C₆H₅NH₃]⁺Cl⁻)'],
+        scientificExplanation:
+          'Анилин хосияти асосӣ дорад: ҷуфти озоди электронии нитроген протони H⁺-и кислотаи хлоридро қабул карда, намаки кристаллии сафед ҳосил мекунад.',
+        conclusion: 'Ташкили намаки [C₆H₅NH₃]⁺Cl⁻ хосияти асосии аминҳоро исбот кард.',
+        visual: {
+          solutionColor: '#f8fafc',
+          solutionOpacity: 0.62,
+          hasBubbles: false,
+          hasPrecipitate: true,
+          precipitateColor: '#ffffff',
+          hasSaltCrystals: true,
+          saltColor: '#ffffff',
+          hasVapor: false,
+          hasFlame: false,
+        },
+      },
+      visual: {
+        solutionColor: '#f8fafc',
+        solutionOpacity: 0.62,
+        hasBubbles: false,
+        hasPrecipitate: true,
+        precipitateColor: '#ffffff',
+        hasSaltCrystals: true,
+        saltColor: '#ffffff',
+        hasVapor: false,
+        hasFlame: false,
+      },
+      statusHint: 'Намаки кристаллии хлориди фениламмоний ([C₆H₅NH₃]⁺Cl⁻) ҳосил шуд!',
+    };
+  }
+
+  // K. Анилин + Оби бром -> Таҳшини сафеди 2,4,6-триброманилин
+  if (has(contents, 'aniline') && has(contents, 'bromine_water')) {
+    return {
+      reaction: {
+        id: 'rx-aniline-br2',
+        title: 'Реаксияи сифатии анилин бо оби бром',
+        equation: 'C₆H₅NH₂ + 3Br₂ → C₆H₂Br₃NH₂↓ + 3HBr',
+        reactantsSummary,
+        products: ['2,4,6-триброманилин (таҳшини сафед)', 'Бромиди гидроген (HBr)'],
+        scientificExplanation:
+          'Гурӯҳи амино (–NH₂) ҳалқаи бензолро сахт фаъол намуда, бо оби бром фавран таҳшини сафеди 2,4,6-триброманилинро ба вуҷуд меорад.',
+        conclusion: 'Берангшавии оби бром ва таҳшини сафед анилинро тасдиқ кард.',
+        visual: {
+          solutionColor: '#f1f5f9',
+          solutionOpacity: 0.68,
+          hasBubbles: false,
+          hasPrecipitate: true,
+          precipitateColor: '#ffffff',
+          hasSaltCrystals: true,
+          saltColor: '#f8fafc',
+          hasVapor: false,
+          hasFlame: false,
+        },
+      },
+      visual: {
+        solutionColor: '#f1f5f9',
+        solutionOpacity: 0.68,
+        hasBubbles: false,
+        hasPrecipitate: true,
+        precipitateColor: '#ffffff',
+        hasSaltCrystals: true,
+        saltColor: '#f8fafc',
+        hasVapor: false,
+        hasFlame: false,
+      },
+      statusHint: 'Таҳшини сафеди 2,4,6-триброманилин ҳосил шуд!',
+    };
+  }
+
+  // L. Толуол + KMnO₄ (дар гармӣ) -> Бензоати калий + MnO₂↓
+  if (has(contents, 'toluene') && has(contents, 'kmno4')) {
+    if (temperatureC >= 75) {
+      return {
+        reaction: {
+          id: 'rx-toluene-kmno4',
+          title: 'Оксидшавии толуол бо перманганати калий',
+          equation: 'C₆H₅CH₃ + 2KMnO₄ —(t°)→ C₆H₅COOK (намак) + 2MnO₂↓ + KOH + H₂O',
+          reactantsSummary,
+          products: [
+            'Бензоати калий (намаки кислотаи бензой)',
+            'Диоксиди манган — таҳшини қаҳваранги MnO₂↓',
+          ],
+          scientificExplanation:
+            'Бар хилофи бензол, гурӯҳи метилии толуол (–CH₃) дар гармӣ бо KMnO₄ то гурӯҳи карбоксилӣ оксид мешавад ва ранги бунафш бо афтодани таҳшини қаҳваранги MnO₂ гум мешавад.',
+          conclusion: 'Таъсири мутақобилаи атомҳо дар толуол гурӯҳи метилиро ба оксидшавӣ ҳассос месозад.',
+          visual: {
+            solutionColor: '#d97706',
+            solutionOpacity: 0.42,
+            hasBubbles: temperatureC >= 95,
+            hasPrecipitate: true,
+            precipitateColor: '#451a03',
+            hasSaltCrystals: true,
+            saltColor: '#f8fafc',
+            hasVapor: true,
+            vaporColor: '#e2e8f0',
+            hasFlame: false,
+          },
+        },
+        visual: {
+          solutionColor: '#d97706',
+          solutionOpacity: 0.42,
+          hasBubbles: temperatureC >= 95,
+          hasPrecipitate: true,
+          precipitateColor: '#451a03',
+          hasSaltCrystals: true,
+          saltColor: '#f8fafc',
+          hasVapor: true,
+          vaporColor: '#e2e8f0',
+          hasFlame: false,
+        },
+        statusHint: 'Толуол оксид шуда, таҳшини қаҳваранги MnO₂↓ ва бензоати калий ҳосил шуд!',
+      };
+    }
+    return {
+      reaction: null,
+      visual: baseVisual,
+      statusHint: 'Толуол дар ҳарорати хона бо KMnO₄ суст реаксия мекунад — то ≥ 75°C гарм созед.',
+    };
+  }
+
+  // M. Сахароза + Кислотаи сулфат (карбонизатсияи қанд)
+  if (has(contents, 'sucrose') && has(contents, 'sulfuric_acid')) {
+    return {
+      reaction: {
+        id: 'rx-sucrose-dehydration',
+        title: 'Дегидрататсия (ангиштшавӣ)-и сахароза бо H₂SO₄',
+        equation: 'C₁₂H₂₂O₁₁ —(H₂SO₄ конс.)→ 12C↓ (ангишти сиёҳ) + 11H₂O↑ + Q',
+        reactantsSummary,
+        products: ['Ангишти сиёҳи пориста (12C)', 'Буғи об (11H₂O↑)', 'Гармии зиёд (Q)'],
+        scientificExplanation:
+          'Кислотаи сулфати консентронида обро аз молекулаҳои сахароза кашида гирифта, онро ба массаи сиёҳи ковоки карбон (ангишт) бо ҷудошавии буғи гарм табдил медиҳад.',
+        conclusion: 'Ин реаксияи классикии обкашии H₂SO₄ аз карбогидратҳо мебошад.',
+        visual: {
+          solutionColor: '#1e1b18',
+          solutionOpacity: 0.92,
+          hasBubbles: true,
+          bubbleColor: '#94a3b8',
+          bubbleIntensity: 0.85,
+          hasPrecipitate: true,
+          precipitateColor: '#020617',
+          hasSolidChunks: true,
+          solidColor: '#020617',
+          hasVapor: true,
+          vaporColor: '#e2e8f0',
+          hasFlame: false,
+        },
+        exothermicDeltaC: 45,
+      },
+      visual: {
+        solutionColor: '#1e1b18',
+        solutionOpacity: 0.92,
+        hasBubbles: true,
+        bubbleColor: '#94a3b8',
+        bubbleIntensity: 0.85,
+        hasPrecipitate: true,
+        precipitateColor: '#020617',
+        hasSolidChunks: true,
+        solidColor: '#020617',
+        hasVapor: true,
+        vaporColor: '#e2e8f0',
+        hasFlame: false,
+      },
+      statusHint: 'Сахароза ангишт шуда, массаи сиёҳи карбон ва буғи гарм ҳосил шуд!',
+    };
+  }
+
+  // N. Сахароза + Cu(OH)₂ (бе ё бо гидролизи HCl)
+  if (has(contents, 'sucrose') && has(contents, 'copper_hydroxide')) {
+    if (has(contents, 'hydrochloric_acid') && temperatureC >= 75) {
+      return {
+        reaction: {
+          id: 'rx-sucrose-hydrolysis-cu2o',
+          title: 'Гидролизи сахароза ва барқароршавии Cu(OH)₂',
+          equation: 'C₁₂H₂₂O₁₁ + H₂O —(H⁺, t°)→ C₆H₁₂O₆ + C₆H₁₂O₆ ;  C₆H₁₂O₆ + 2Cu(OH)₂ → Cu₂O↓',
+          reactantsSummary,
+          products: ['Глюкоза ва фруктоза', 'Таҳшини сурхи хиштии Cu₂O↓'],
+          scientificExplanation:
+            'Дар ҳузури кислотаи HCl ва гармӣ сахароза гидролиз шуда глюкоза медиҳад ва гурӯҳи алдегидии он мисро то таҳшини сурхи Cu₂O барқарор мекунад.',
+          conclusion: 'Гидролизи дисахарид моносахариди барқароркунанда ҳосил намуд.',
+          visual: {
+            solutionColor: '#0ea5e9',
+            solutionOpacity: 0.45,
+            hasBubbles: true,
+            hasPrecipitate: true,
+            precipitateColor: '#c2410c',
+            hasVapor: true,
+            vaporColor: '#e2e8f0',
+            hasFlame: false,
+          },
+        },
+        visual: {
+          solutionColor: '#0ea5e9',
+          solutionOpacity: 0.45,
+          hasBubbles: true,
+          hasPrecipitate: true,
+          precipitateColor: '#c2410c',
+          hasVapor: true,
+          vaporColor: '#e2e8f0',
+          hasFlame: false,
+        },
+        statusHint: 'Баъди гидролизи сахароза таҳшини сурхи хиштии Cu₂O↓ ҳосил шуд!',
+      };
+    }
+    return {
+      reaction: {
+        id: 'rx-sucrose-cuoh2',
+        title: 'Таъсири сахароза бо Cu(OH)₂',
+        equation: '2C₁₂H₂₂O₁₁ + Cu(OH)₂ → Сахарати мис(II) (кабуди равшан) + 2H₂O',
+        reactantsSummary,
+        products: ['Маҳлули кабуди равшани сахарати мис(II)'],
+        scientificExplanation:
+          'Сахароза гурӯҳи алдегидии озод надорад, бинобар ин бо Cu(OH)₂ танҳо комплекси кабуд месозад ва ҳангоми гармкунӣ (бе кислота) таҳшини сурхи Cu₂O намедиҳад.',
+        conclusion: 'Маҳлули кабуди равшан гурӯҳҳои сершумори –OH-ро дар сахароза исбот кард.',
+        visual: {
+          solutionColor: '#1d4ed8',
+          solutionOpacity: 0.85,
+          hasBubbles: false,
+          hasPrecipitate: false,
+          hasVapor: false,
+          hasFlame: false,
+        },
+      },
+      visual: {
+        solutionColor: '#1d4ed8',
+        solutionOpacity: 0.85,
+        hasBubbles: false,
+        hasPrecipitate: false,
+        hasVapor: false,
+        hasFlame: false,
+      },
+      statusHint: 'Сахарати кабуди равшан ҳосил шуд (барои гидролиз HCl илова кунед).',
+    };
+  }
+
+  // O. Оби оҳак (Ca(OH)₂) + Сода (NaHCO₃) ё Кислотаи лимӯ -> Таҳшини сафеди намаки калсий
+  if (
+    has(contents, 'calcium_hydroxide') &&
+    (has(contents, 'sodium_bicarbonate') || has(contents, 'citric_acid'))
+  ) {
+    const isCitric = has(contents, 'citric_acid');
+    return {
+      reaction: {
+        id: isCitric ? 'rx-lime-citrate' : 'rx-lime-carbonate',
+        title: isCitric
+          ? 'Ҳосилшавии намаки цитрати калсий'
+          : 'Тирашавии оби оҳак — таҳшини карбонати калсий (CaCO₃↓)',
+        equation: isCitric
+          ? '3Ca(OH)₂ + 2C₆H₈O₇ → Ca₃(C₆H₅O₇)₂↓ (намак) + 6H₂O'
+          : 'Ca(OH)₂ + NaHCO₃ → CaCO₃↓ (бӯри сафед) + NaOH + H₂O',
+        reactantsSummary,
+        products: [
+          isCitric ? 'Цитрати калсий (таҳшини сафеди кристаллӣ)' : 'Карбонати калсий (таҳшини сафеди CaCO₃↓)',
+        ],
+        scientificExplanation: isCitric
+          ? 'Кислотаи лимӯ бо гидроксиди калсий намаки камҳалшавандаи цитрати калсийро дар шакли кристаллҳои сафед медиҳад.'
+          : 'Гидроксиди калсий бо иони карбонат таъсир карда, маҳлулро ширмонанд тира месозад ва таҳшини сафеди CaCO₃ меафтад.',
+        conclusion: 'Таҳшини сафеди намаки калсий ҳосил гардид.',
+        visual: {
+          solutionColor: '#f8fafc',
+          solutionOpacity: 0.74,
+          hasBubbles: false,
+          hasPrecipitate: true,
+          precipitateColor: '#ffffff',
+          hasSaltCrystals: true,
+          saltColor: '#ffffff',
+          hasVapor: false,
+          hasFlame: false,
+        },
+      },
+      visual: {
+        solutionColor: '#f8fafc',
+        solutionOpacity: 0.74,
+        hasBubbles: false,
+        hasPrecipitate: true,
+        precipitateColor: '#ffffff',
+        hasSaltCrystals: true,
+        saltColor: '#ffffff',
+        hasVapor: false,
+        hasFlame: false,
+      },
+      statusHint: 'Маҳлул тира шуда, таҳшини сафеди намаки калсий афтод!',
     };
   }
 

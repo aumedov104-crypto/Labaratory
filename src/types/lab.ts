@@ -27,7 +27,11 @@ export type EquipmentId =
   | 'mortar_pestle'
   | 'microscope'
   | 'distillation_apparatus'
-  | 'filtration_apparatus';
+  | 'filtration_apparatus'
+  | 'gas_delivery_tube'
+  | 'matchstick'
+  | 'separatory_funnel'
+  | 'water_bath';
 
 export type EquipmentCategory =
   | 'Зарфҳои шишагӣ'
@@ -97,12 +101,20 @@ export interface ReactionVisualEffect {
   bubbleIntensity?: number; // 0..1
   hasPrecipitate: boolean;
   precipitateColor?: string;
+  hasSolidChunks?: boolean;
+  solidColor?: string;
+  hasSaltCrystals?: boolean;
+  saltColor?: string;
+  hasSilverMirror?: boolean;
   hasVapor: boolean;
   vaporColor?: string;
   hasFlame: boolean;
   flameColor?: string;
   distillateCollected?: boolean;
   distillateColor?: string;
+  emittedGas?: 'acetylene' | 'ethylene' | 'methane' | 'hydrogen' | 'co2' | 'hbr' | 'vapor' | null;
+  gasFlammable?: boolean;
+  gasColor?: string;
 }
 
 export interface ReactionResult {
@@ -121,6 +133,12 @@ export interface ReactionResult {
   experimentId?: string;
 }
 
+export interface BenchAdditionEffect {
+  color: string;
+  isSolid: boolean;
+  timestamp: number;
+}
+
 export interface BenchItem {
   instanceId: string;
   equipmentId: EquipmentId;
@@ -131,11 +149,13 @@ export interface BenchItem {
   contents: VesselContent[];
   temperatureC: number;
   isHeating: boolean; // Burner ON or heating mantle ON
+  isIgnited?: boolean; // Lit with matchstick (gas delivery tube tip, matchstick, flammable vessel)
   isMixed: boolean;
   stirringProgress: number;
-  connectedToId?: string; // e.g., burner linked to flask, thermometer linked to flask
+  connectedToId?: string; // e.g., burner linked to flask, gas_delivery_tube linked to flask, thermometer linked to flask
   activeReaction: ReactionResult | null;
   reactionCompleted: boolean;
+  lastAdded?: BenchAdditionEffect;
 }
 
 export type ExperimentCategory =

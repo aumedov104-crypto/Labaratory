@@ -202,6 +202,13 @@ export default function App() {
       target = benchItems.find((b) => EQUIPMENT_MAP.get(b.equipmentId)?.isContainer);
     }
 
+    const isSolid = sub.state === 'Сахт';
+    const additionEffect = {
+      color: sub.colorHex,
+      isSolid,
+      timestamp: Date.now(),
+    };
+
     if (!target) {
       const newId = `auto_tube_${Date.now()}`;
       const created: BenchItem = {
@@ -216,6 +223,7 @@ export default function App() {
         isHeating: false,
         isMixed: false,
         stirringProgress: 0,
+        lastAdded: additionEffect,
         activeReaction: null,
         reactionCompleted: false,
       };
@@ -233,14 +241,18 @@ export default function App() {
           } else {
             nextContents.push({ substanceId: sub.id, amount: qty, unit });
           }
-          return { ...b, contents: nextContents };
+          return { ...b, contents: nextContents, lastAdded: additionEffect };
         }),
       );
       setSelectedId(targetId);
     }
 
     setSection('lab');
-    labSounds.playPour();
+    if (isSolid) {
+      labSounds.playSolidDrop();
+    } else {
+      labSounds.playPour();
+    }
   };
 
   const handleSaveExperiment = (saved: SavedExperiment) => {
