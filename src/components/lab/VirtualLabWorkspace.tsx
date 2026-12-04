@@ -1,0 +1,1038 @@
+import {
+  AlertTriangle,
+  Beaker,
+  Camera,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Droplets,
+  Flame,
+  Info,
+  Link2,
+  Move,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Search,
+  Sparkles,
+  Thermometer,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { EQUIPMENT_CATALOG, EQUIPMENT_MAP } from '../../data/equipment';
+import { SUBSTANCE_GROUPS, SUBSTANCE_MAP, SUBSTANCES_CATALOG } from '../../data/substances';
+import { evaluateReaction } from '../../engine/reactionEngine';
+import {
+  AppSettings,
+  BenchItem,
+  ChemicalSubstance,
+  EquipmentId,
+  ExperimentDefinition,
+  ReactionResult,
+  SavedExperiment,
+} from '../../types/lab';
+import { labSounds } from '../../utils/soundEffects';
+import { CameraPreset, LabScene } from '../three/LabScene';
+import { ReactionResultModal } from './ReactionResultModal';
+
+interface VirtualLabWorkspaceProps {
+  benchItems: BenchItem[];
+  setBenchItems: React.Dispatch<React.SetStateAction<BenchItem[]>>;
+  selectedId: string | null;
+  setSelectedId: React.Dispatch<React.SetStateAction<string | null>>;
+  activeExperiment: ExperimentDefinition | null;
+  onClearActiveExperiment: () => void;
+  settings: AppSettings;
+  onSaveExperiment: (saved: SavedExperiment) => void;
+}
+
+export function VirtualLabWorkspace({
+  benchItems,
+  setBenchItems,
+  selectedId,
+  setSelectedId,
+  activeExperiment,
+  onClearActiveExperiment,
+  settings,
+  onSaveExperiment,
+}: VirtualLabWorkspaceProps) {
+  const [leftOpen, setLeftOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [rightOpen, setRightOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [bottomOpen, setBottomOpen] = useState(true);
+
+  const [equipSearch, setEquipSearch] = useState('');
+  const [equipCategory, setEquipCategory] = useState<string>('Ҳама');
+
+  const [subSearch, setSubSearch] = useState('');
+  const [subGroup, setSubGroup] = useState<string>('Ҳама');
+  const [inspectedSubstance, setInspectedSubstance] = useState<ChemicalSubstance | null>(null);
+  const [addAmount, setAddAmount] = useState<number>(15);
+
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('default');
+  const [connectModeFromId, setConnectModeFromId] = useState<string | null>(null);
+  const [resultModalData, setResultModalData] = useState<{
+    reaction: ReactionResult;
+    vessel: BenchItem;
+  } | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  };
+
+  // Thermal simulation loop: heating items warm up, connected burners warm target vessels, room cools down
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setBenchItems((prev) => {
+        let changed = false;
+        const heatingTargets = new Set<string>();
+        for (const item of prev) {
+          if (item.isHeating && item.connectedToId) {
+            heatingTargets.add(item.connectedToId);
+          }
+        }
+
+        const next = prev.map((item) => {
+          const spec = EQUIPMENT_MAP.get(item.equipmentId);
+          const receivesHeat = item.isHeating || heatingTargets.has(item.instanceId);
+          let targetTemp = item.temperatureC;
+
+          if (receivesHeat) {
+            targetTemp = Math.min(spec?.maxTempC || 250, item.temperatureC + 4);
+          } else if (item.temperatureC > 22) {
+            targetTemp = Math.max(22, item.temperatureC - 1.5);
+          }
+
+          if (Math.abs(targetTemp - item.temperatureC) > 0.1) {
+            changed = true;
+            return { ...item, temperatureC: targetTemp };
+          }
+          return item;
+        });
+
+        return changed ? next : prev;
+      });
+    }, 650);
+
+    return () => clearInterval(timer);
+  }, [setBenchItems]);
+
+  const selectedItem = useMemo(
+    () => benchItems.find((b) => b.instanceId === selectedId) || null,
+    [benchItems, selectedId],
+  );
+
+  const selectedEvaluation = useMemo(() => {
+    if (!selectedItem) return null;
+    return evaluateReaction({
+      equipmentId: selectedItem.equipmentId,
+      contents: selectedItem.contents,
+      temperatureC: selectedItem.temperatureC,
+      isHeating: selectedItem.isHeating,
+      isMixed: selectedItem.isMixed,
+    });
+  }, [selectedItem]);
+
+  // Trigger audio chime when a new reaction happens on selected vessel
+  const [lastReactionKey, setLastReactionKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (selectedEvaluation?.reaction) {
+      const key = `${selectedItem?.instanceId}_${selectedEvaluation.reaction.id}`;
+      if (key !== lastReactionKey) {
+        setLastReactionKey(key);
+        labSounds.playReactionSuccess();
+      }
+    }
+  }, [selectedEvaluation, selectedItem, lastReactionKey]);
+
+  const formatTemp = (tempC: number) => {
+    if (settings.temperatureUnit === 'K') {
+      return `${Math.round(tempC + 273.15)} K`;
+    }
+    return `${Math.round(tempC)}°C`;
+  };
+
+  const handleAddEquipment = (equipmentId: EquipmentId) => {
+    const spec = EQUIPMENT_MAP.get(equipmentId);
+    if (!spec) return;
+    const idx = benchItems.length;
+    const offsetX = ((idx % 5) - 2) * 1.15;
+    const offsetZ = Math.floor(idx / 5) * 0.85 - 0.2;
+    const newItem: BenchItem = {
+      instanceId: `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      equipmentId,
+      label: spec.name,
+      position: [offsetX, 0, Math.min(1.6, offsetZ)],
+      rotationY: 0,
+      scale: spec.defaultScale,
+      contents: [],
+      temperatureC: 22,
+      isHeating: false,
+      isMixed: false,
+      stirringProgress: 0,
+      activeReaction: null,
+      reactionCompleted: false,
+    };
+    setBenchItems((prev) => [...prev, newItem]);
+    setSelectedId(newItem.instanceId);
+    labSounds.playGlassClink();
+    showToast(`${spec.name} ба мизи лабораторӣ гузошта шуд`);
+  };
+
+  const handleSelectItem = (id: string | null) => {
+    if (connectModeFromId && id && id !== connectModeFromId) {
+      // Complete connection!
+      setBenchItems((prev) =>
+        prev.map((item) =>
+          item.instanceId === connectModeFromId ? { ...item, connectedToId: id } : item,
+        ),
+      );
+      const targetName = benchItems.find((b) => b.instanceId === id)?.label || 'Зарф';
+      showToast(`Таҷҳизот ба «${targetName}» пайваст карда шуд`);
+      setConnectModeFromId(null);
+      setSelectedId(id);
+      return;
+    }
+    setSelectedId(id);
+  };
+
+  const handleMoveItem = (instanceId: string, pos: [number, number, number]) => {
+    setBenchItems((prev) =>
+      prev.map((item) => (item.instanceId === instanceId ? { ...item, position: pos } : item)),
+    );
+  };
+
+  const updateSelected = (updater: (item: BenchItem) => BenchItem) => {
+    if (!selectedId) return;
+    setBenchItems((prev) =>
+      prev.map((item) => (item.instanceId === selectedId ? updater(item) : item)),
+    );
+  };
+
+  const handleAddSubstanceToSelected = (substance: ChemicalSubstance) => {
+    let target = selectedItem;
+    if (!target || !EQUIPMENT_MAP.get(target.equipmentId)?.isContainer) {
+      target = benchItems.find((b) => EQUIPMENT_MAP.get(b.equipmentId)?.isContainer) || null;
+      if (target) {
+        setSelectedId(target.instanceId);
+      }
+    }
+    if (!target) {
+      showToast('Аввал пробирка, колба ё стаканро ба миз гузоред!');
+      return;
+    }
+
+    const unit: 'мл' | 'г' = substance.state === 'Сахт' ? 'г' : 'мл';
+    const qty = substance.state === 'Сахт' ? Math.max(1, Math.round(addAmount / 3)) : addAmount;
+    const targetId = target.instanceId;
+
+    setBenchItems((prev) =>
+      prev.map((item) => {
+        if (item.instanceId !== targetId) return item;
+        const existingIdx = item.contents.findIndex((c) => c.substanceId === substance.id);
+        const nextContents = [...item.contents];
+        if (existingIdx >= 0) {
+          nextContents[existingIdx] = {
+            ...nextContents[existingIdx],
+            amount: nextContents[existingIdx].amount + qty,
+          };
+        } else {
+          nextContents.push({ substanceId: substance.id, amount: qty, unit });
+        }
+        return { ...item, contents: nextContents };
+      }),
+    );
+
+    labSounds.playPour();
+    showToast(`${qty} ${unit} ${substance.name} ба «${target.label}» илова шуд`);
+  };
+
+  const handleRemoveSubstance = (substanceId: string) => {
+    updateSelected((item) => ({
+      ...item,
+      contents: item.contents.filter((c) => c.substanceId !== substanceId),
+      isMixed: false,
+    }));
+  };
+
+  const handleMix = () => {
+    if (!selectedItem || selectedItem.contents.length === 0) {
+      showToast('Дар зарфи интихобшуда модда нест');
+      return;
+    }
+    updateSelected((item) => ({ ...item, isMixed: true }));
+    labSounds.playPour();
+    showToast('Моддаҳо омехта карда шуданд');
+  };
+
+  const handleToggleHeat = () => {
+    if (!selectedItem) return;
+    const nextState = !selectedItem.isHeating;
+    updateSelected((item) => ({ ...item, isHeating: nextState }));
+    labSounds.playFlameToggle(nextState);
+  };
+
+  const handleOpenResult = () => {
+    if (!selectedItem || !selectedEvaluation?.reaction) {
+      showToast('Реаксия ҳанӯз ба амал наомадааст. Шароитҳоро (модда, омехта, ҳарорат) санҷед.');
+      return;
+    }
+    setResultModalData({ reaction: selectedEvaluation.reaction, vessel: selectedItem });
+  };
+
+  const handleResetBench = () => {
+    setBenchItems([]);
+    setSelectedId(null);
+    setConnectModeFromId(null);
+    onClearActiveExperiment();
+    showToast('Мизи лабораторӣ тоза карда шуд');
+  };
+
+  const filteredEquipment = useMemo(() => {
+    return EQUIPMENT_CATALOG.filter((eq) => {
+      const matchCat = equipCategory === 'Ҳама' || eq.category === equipCategory;
+      const matchSearch =
+        equipSearch.trim() === '' ||
+        eq.name.toLowerCase().includes(equipSearch.toLowerCase()) ||
+        eq.englishName.toLowerCase().includes(equipSearch.toLowerCase());
+      return matchCat && matchSearch;
+    });
+  }, [equipCategory, equipSearch]);
+
+  const filteredSubstances = useMemo(() => {
+    return SUBSTANCES_CATALOG.filter((sub) => {
+      const matchGroup = subGroup === 'Ҳама' || sub.group === subGroup;
+      const matchSearch =
+        subSearch.trim() === '' ||
+        sub.name.toLowerCase().includes(subSearch.toLowerCase()) ||
+        sub.formula.toLowerCase().includes(subSearch.toLowerCase());
+      return matchGroup && matchSearch;
+    });
+  }, [subGroup, subSearch]);
+
+  const equipCategories = [
+    'Ҳама',
+    'Зарфҳои шишагӣ',
+    'Асбобҳои ченакӣ',
+    'Гармкунӣ ва хунуккунӣ',
+    'Таҷҳизоти ёрирасон ва дастгоҳҳо',
+  ];
+
+  return (
+    <div className="relative flex h-[calc(100vh-56px)] w-full flex-col overflow-hidden bg-[#0B0E14]">
+      {/* Main 3-Column Workspace */}
+      <div className="relative flex flex-1 overflow-hidden">
+        {/* LEFT PANEL: Equipment Catalog (compact width) */}
+        <aside
+          className={`${
+            leftOpen ? 'w-52 lg:w-56 translate-x-0' : 'w-0 -translate-x-full overflow-hidden border-r-0'
+          } absolute inset-y-0 left-0 z-20 flex flex-col border-r border-slate-800 bg-[#101520] transition-all duration-200 lg:static`}
+        >
+          <div className="flex items-center justify-between border-b border-slate-800 px-2.5 py-2">
+            <div className="flex items-center gap-1.5">
+              <Wrench className="h-3.5 w-3.5 text-cyan-400" />
+              <span className="text-xs font-semibold text-slate-100">Таҷҳизот (18)</span>
+            </div>
+            <button
+              onClick={() => setLeftOpen(false)}
+              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              title="Пинҳон кардан"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="space-y-1.5 border-b border-slate-800 p-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-2 h-3 w-3 text-slate-400" />
+              <input
+                type="text"
+                value={equipSearch}
+                onChange={(e) => setEquipSearch(e.target.value)}
+                placeholder="Ҷустуҷӯ..."
+                className="w-full rounded-md border border-slate-800 bg-[#0B0E14] py-1 pl-6 pr-2 text-[11px] text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+            <select
+              value={equipCategory}
+              onChange={(e) => setEquipCategory(e.target.value)}
+              className="w-full rounded-md border border-slate-800 bg-[#0B0E14] px-2 py-1 text-[11px] text-slate-200 focus:border-cyan-500 focus:outline-none"
+            >
+              {equipCategories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex-1 space-y-1 overflow-y-auto p-2">
+            {filteredEquipment.map((eq) => (
+              <button
+                key={eq.id}
+                onClick={() => handleAddEquipment(eq.id)}
+                className="group flex w-full items-center justify-between rounded-md border border-slate-800/80 bg-[#141B29] px-2.5 py-1.5 text-left transition-colors hover:border-cyan-500/50 hover:bg-[#192234]"
+              >
+                <div className="min-w-0 pr-1.5">
+                  <div className="truncate text-[11px] font-semibold text-slate-100">{eq.name}</div>
+                  <div className="truncate text-[10px] text-slate-400">
+                    {eq.englishName}
+                    {eq.capacityMl > 0 ? ` · ${eq.capacityMl} мл` : ''}
+                  </div>
+                </div>
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-cyan-500/15 text-cyan-400 transition-colors group-hover:bg-cyan-500 group-hover:text-white">
+                  <Plus className="h-3 w-3" />
+                </span>
+              </button>
+            ))}
+          </div>
+        </aside>
+
+        {/* CENTER: 3D Laboratory Viewport */}
+        <main className="relative flex-1 overflow-hidden bg-[#0B0E14]">
+          {/* Panel Re-open Buttons */}
+          {!leftOpen && (
+            <button
+              onClick={() => setLeftOpen(true)}
+              className="absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#101520]/95 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-lg hover:border-cyan-500"
+            >
+              <ChevronRight className="h-3.5 w-3.5 text-cyan-400" />
+              Таҷҳизот
+            </button>
+          )}
+          {!rightOpen && (
+            <button
+              onClick={() => setRightOpen(true)}
+              className="absolute right-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#101520]/95 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-lg hover:border-cyan-500"
+            >
+              Моддаҳо
+              <ChevronLeft className="h-3.5 w-3.5 text-cyan-400" />
+            </button>
+          )}
+
+          {/* Top Camera & Workbench HUD */}
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex flex-wrap items-center justify-center gap-2 px-14">
+            <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-slate-800 bg-[#101520]/95 p-1 shadow-lg">
+              <Camera className="ml-1.5 mr-1 h-3.5 w-3.5 text-slate-400" />
+              {(
+                [
+                  ['default', 'Умумӣ'],
+                  ['closeup', 'Наздик'],
+                  ['top', 'Боло'],
+                  ['side', 'Паҳлӯ'],
+                ] as [CameraPreset, string][]
+              ).map(([preset, label]) => (
+                <button
+                  key={preset}
+                  onClick={() => setCameraPreset(preset)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    cameraPreset === preset
+                      ? 'bg-cyan-600 text-white'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {benchItems.length > 0 && (
+              <button
+                onClick={handleResetBench}
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#101520]/95 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-rose-500/50 hover:text-rose-300"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Тоза кардани миз
+              </button>
+            )}
+          </div>
+
+          {/* Active Guided Experiment Overlay Banner */}
+          {activeExperiment && (
+            <div className="absolute left-3 right-3 top-14 z-10 mx-auto max-w-2xl rounded-xl border border-cyan-500/30 bg-[#101520]/95 p-3 shadow-xl">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-medium text-cyan-400">
+                    Таҷрибаи омода №{activeExperiment.number} · {activeExperiment.category}
+                  </div>
+                  <div className="text-sm font-semibold text-slate-100">
+                    {activeExperiment.title}
+                  </div>
+                </div>
+                <button
+                  onClick={onClearActiveExperiment}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                  title="Пӯшидани дастур"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                {activeExperiment.steps.map((st) => (
+                  <div
+                    key={st.id}
+                    className="rounded-md border border-slate-800 bg-[#0B0E14]/90 px-2.5 py-1.5 text-[11px] text-slate-300"
+                  >
+                    <span className="font-mono font-semibold text-cyan-400">{st.id}.</span>{' '}
+                    {st.instruction}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Selected Vessel Status Overlay (compact) */}
+          {selectedItem && (
+            <div className="pointer-events-auto absolute bottom-2 left-2 z-10 w-56 rounded-lg border border-slate-800 bg-[#101520]/95 p-2.5 shadow-xl">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-100">
+                  {EQUIPMENT_MAP.get(selectedItem.equipmentId)?.name || selectedItem.label}
+                </span>
+                <span className="font-mono text-xs font-semibold text-amber-400 tabular-nums">
+                  {formatTemp(selectedItem.temperatureC)}
+                </span>
+              </div>
+
+              {selectedItem.contents.length > 0 ? (
+                <div className="mt-2 space-y-1">
+                  {selectedItem.contents.map((c) => {
+                    const s = SUBSTANCE_MAP.get(c.substanceId);
+                    return (
+                      <div
+                        key={c.substanceId}
+                        className="flex items-center justify-between text-[11px] text-slate-300"
+                      >
+                        <span className="truncate">
+                          {s?.name || c.substanceId}{' '}
+                          <span className="font-mono text-slate-400">({s?.formula})</span>
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="font-mono tabular-nums text-cyan-300">
+                            {c.amount} {c.unit}
+                          </span>
+                          <button
+                            onClick={() => handleRemoveSubstance(c.substanceId)}
+                            className="text-slate-500 hover:text-rose-400"
+                            title="Хориҷ кардан"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="mt-1 text-[11px] text-slate-400">Зарф холӣ аст.</p>
+              )}
+
+              {selectedEvaluation && (
+                <div className="mt-2 border-t border-slate-800 pt-2">
+                  {selectedEvaluation.reaction ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>{selectedEvaluation.reaction.title}</span>
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-200">
+                        {selectedEvaluation.reaction.equation}
+                      </div>
+                      <button
+                        onClick={handleOpenResult}
+                        className="mt-1 w-full rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500"
+                      >
+                        Натиҷа ва Ҳисобот
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-400">{selectedEvaluation.statusHint}</div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Connect mode helper banner */}
+          {connectModeFromId && (
+            <div className="absolute bottom-3 right-3 z-10 flex items-center gap-2 rounded-lg border border-amber-500/50 bg-[#101520] px-3 py-2 text-xs text-amber-200 shadow-lg">
+              <Link2 className="h-4 w-4 text-amber-400" />
+              <span>Таҷҳизоти дуюмро дар мизи 3D пахш кунед</span>
+              <button
+                onClick={() => setConnectModeFromId(null)}
+                className="rounded bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700"
+              >
+                Бекор
+              </button>
+            </div>
+          )}
+
+          {/* Toast feedback */}
+          {toastMsg && (
+            <div className="pointer-events-none absolute right-3 top-14 z-20 rounded-lg border border-cyan-500/40 bg-[#101520]/95 px-3.5 py-2 text-xs font-medium text-cyan-100 shadow-xl">
+              {toastMsg}
+            </div>
+          )}
+
+          {/* Empty bench prompt */}
+          {benchItems.length === 0 && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
+              <div className="max-w-sm rounded-xl border border-slate-800 bg-[#101520]/90 p-5 text-center shadow-2xl">
+                <Beaker className="mx-auto h-8 w-8 text-cyan-400" />
+                <h3 className="mt-2 text-sm font-semibold text-slate-100">
+                  Мизи лабораторӣ омода аст
+                </h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Аз панели чап таҷҳизот (масалан, Пробирка ё Колба)-ро интихоб кунед, баъд аз
+                  панели рост моддаҳои химиявиро илова намоед.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <LabScene
+            items={benchItems}
+            selectedId={selectedId}
+            connectModeFromId={connectModeFromId}
+            cameraPreset={cameraPreset}
+            settings={settings}
+            onSelect={handleSelectItem}
+            onMoveItem={handleMoveItem}
+          />
+        </main>
+
+        {/* RIGHT PANEL: Chemical Substances Catalog (compact width) */}
+        <aside
+          className={`${
+            rightOpen ? 'w-56 lg:w-64 translate-x-0' : 'w-0 translate-x-full overflow-hidden border-l-0'
+          } absolute inset-y-0 right-0 z-20 flex flex-col border-l border-slate-800 bg-[#101520] transition-all duration-200 lg:static`}
+        >
+          <div className="flex items-center justify-between border-b border-slate-800 px-2.5 py-2">
+            <button
+              onClick={() => setRightOpen(false)}
+              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              title="Пинҳон кардан"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+            <div className="flex items-center gap-1.5">
+              <Droplets className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="text-xs font-semibold text-slate-100">Моддаҳо</span>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 border-b border-slate-800 p-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-2 h-3 w-3 text-slate-400" />
+              <input
+                type="text"
+                value={subSearch}
+                onChange={(e) => setSubSearch(e.target.value)}
+                placeholder="Ҷустуҷӯи модда..."
+                className="w-full rounded-md border border-slate-800 bg-[#0B0E14] py-1 pl-6 pr-2 text-[11px] text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={subGroup}
+              onChange={(e) => setSubGroup(e.target.value)}
+              className="w-full rounded-md border border-slate-800 bg-[#0B0E14] px-2 py-1 text-[11px] text-slate-200 focus:border-cyan-500 focus:outline-none"
+            >
+              <option value="Ҳама">Ҳамаи гурӯҳҳо</option>
+              {SUBSTANCE_GROUPS.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+
+            {/* Amount selector */}
+            <div className="flex items-center justify-between gap-1 rounded-md border border-slate-800 bg-[#0B0E14] px-2 py-1">
+              <span className="text-[10px] text-slate-400">Миқдор:</span>
+              <div className="flex items-center gap-0.5">
+                {[5, 10, 15, 25, 50].map((v) => (
+                  <button
+                    key={v}
+                    onClick={() => setAddAmount(v)}
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors ${
+                      addAmount === v
+                        ? 'bg-cyan-600 text-white'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex-1 space-y-1 overflow-y-auto p-2">
+            {filteredSubstances.map((sub) => (
+              <div
+                key={sub.id}
+                className="rounded-md border border-slate-800/80 bg-[#141B29] p-2 transition-colors hover:border-slate-700"
+              >
+                <div className="flex items-start justify-between gap-1.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full border border-white/30"
+                        style={{ backgroundColor: sub.colorHex }}
+                      />
+                      <span className="truncate text-[11px] font-semibold text-slate-100">
+                        {sub.name}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">
+                      <span className="font-mono text-cyan-300">{sub.formula}</span>
+                      {' · '}
+                      <span>{sub.state}</span>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => setInspectedSubstance(sub)}
+                    className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-cyan-300"
+                    title="Маълумоти пурра"
+                  >
+                    <Info className="h-3 w-3" />
+                  </button>
+                </div>
+
+                <div className="mt-1.5 flex items-center justify-end">
+                  <button
+                    onClick={() => handleAddSubstanceToSelected(sub)}
+                    className="inline-flex w-full items-center justify-center gap-1 rounded bg-emerald-600/20 px-2 py-1 text-[10px] font-medium text-emerald-300 transition-colors hover:bg-emerald-600 hover:text-white whitespace-nowrap"
+                  >
+                    <Plus className="h-2.5 w-2.5" />
+                    Илова ({sub.state === 'Сахт' ? `${Math.max(1, Math.round(addAmount / 3))} г` : `${addAmount} мл`})
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </aside>
+      </div>
+
+      {/* BOTTOM CONTROL PANEL */}
+      <div className="z-20 border-t border-slate-800 bg-[#101520]">
+        <div className="flex items-center justify-between border-b border-slate-800/70 px-4 py-1.5">
+          <div className="flex items-center gap-3 text-xs">
+            <span className="font-semibold text-slate-200">Панели идоракунӣ</span>
+            {selectedItem ? (
+              <span className="text-slate-400">
+                Интихобшуда:{' '}
+                <strong className="text-cyan-300">
+                  {EQUIPMENT_MAP.get(selectedItem.equipmentId)?.name}
+                </strong>
+              </span>
+            ) : (
+              <span className="text-slate-500">Таҷҳизотеро дар миз интихоб кунед</span>
+            )}
+          </div>
+          <button
+            onClick={() => setBottomOpen((v) => !v)}
+            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+          >
+            {bottomOpen ? (
+              <>
+                <ChevronDown className="h-3.5 w-3.5" /> Пинҳон
+              </>
+            ) : (
+              <>
+                <ChevronUp className="h-3.5 w-3.5" /> Кушодан
+              </>
+            )}
+          </button>
+        </div>
+
+        {bottomOpen && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+            {/* Reaction & Thermal Controls */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={handleMix}
+                disabled={!selectedItem}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                Омехта кардан
+              </button>
+
+              <button
+                onClick={handleToggleHeat}
+                disabled={!selectedItem}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap ${
+                  selectedItem?.isHeating
+                    ? 'bg-amber-600 text-white hover:bg-amber-500'
+                    : 'border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5" />
+                {selectedItem?.isHeating ? 'Гармкунӣ: ФАЪОЛ' : 'Гармкунӣ: ХОМӮШ'}
+              </button>
+
+              <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0B0E14] px-3 py-1">
+                <Thermometer className="h-3.5 w-3.5 text-rose-400" />
+                <span className="text-[11px] text-slate-400">Ҳарорат:</span>
+                <input
+                  type="range"
+                  min={15}
+                  max={250}
+                  value={Math.round(selectedItem?.temperatureC || 22)}
+                  disabled={!selectedItem}
+                  onChange={(e) =>
+                    updateSelected((item) => ({
+                      ...item,
+                      temperatureC: Number(e.target.value),
+                    }))
+                  }
+                  className="w-24 accent-amber-500"
+                />
+                <span className="w-12 font-mono text-xs font-semibold text-amber-300 tabular-nums">
+                  {formatTemp(selectedItem?.temperatureC || 22)}
+                </span>
+              </div>
+
+              <button
+                onClick={handleOpenResult}
+                disabled={!selectedItem}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-40 whitespace-nowrap"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Натиҷаи реаксия
+              </button>
+            </div>
+
+            {/* 3D Manipulation Controls */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0B0E14] px-2.5 py-1">
+                <Move className="h-3.5 w-3.5 text-slate-400" />
+                <button
+                  disabled={!selectedItem}
+                  onClick={() =>
+                    updateSelected((it) => ({
+                      ...it,
+                      position: [Math.max(-4, it.position[0] - 0.3), 0, it.position[2]],
+                    }))
+                  }
+                  className="rounded px-1.5 py-0.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                  title="Ба чап"
+                >
+                  ←
+                </button>
+                <button
+                  disabled={!selectedItem}
+                  onClick={() =>
+                    updateSelected((it) => ({
+                      ...it,
+                      position: [Math.min(4, it.position[0] + 0.3), 0, it.position[2]],
+                    }))
+                  }
+                  className="rounded px-1.5 py-0.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                  title="Ба рост"
+                >
+                  →
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0B0E14] px-2.5 py-1">
+                <RotateCw className="h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="range"
+                  min={0}
+                  max={6.28}
+                  step={0.1}
+                  value={selectedItem?.rotationY || 0}
+                  disabled={!selectedItem}
+                  onChange={(e) =>
+                    updateSelected((it) => ({ ...it, rotationY: Number(e.target.value) }))
+                  }
+                  className="w-16 accent-cyan-500"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0B0E14] px-2.5 py-1">
+                <span className="text-[11px] text-slate-400">Андоза:</span>
+                <input
+                  type="range"
+                  min={0.65}
+                  max={1.6}
+                  step={0.05}
+                  value={selectedItem?.scale || 1}
+                  disabled={!selectedItem}
+                  onChange={(e) =>
+                    updateSelected((it) => ({ ...it, scale: Number(e.target.value) }))
+                  }
+                  className="w-16 accent-cyan-500"
+                />
+              </div>
+
+              <button
+                disabled={!selectedItem || benchItems.length < 2}
+                onClick={() =>
+                  selectedItem &&
+                  setConnectModeFromId(
+                    connectModeFromId === selectedItem.instanceId
+                      ? null
+                      : selectedItem.instanceId,
+                  )
+                }
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap ${
+                  connectModeFromId === selectedItem?.instanceId
+                    ? 'border-amber-500 bg-amber-500/20 text-amber-200'
+                    : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                Пайваст
+              </button>
+
+              <button
+                disabled={!selectedItem || selectedItem.contents.length === 0}
+                onClick={() =>
+                  updateSelected((it) => ({
+                    ...it,
+                    contents: [],
+                    isMixed: false,
+                    temperatureC: 22,
+                  }))
+                }
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
+              >
+                Холӣ кардан
+              </button>
+
+              <button
+                disabled={!selectedItem}
+                onClick={() => {
+                  if (!selectedId) return;
+                  setBenchItems((prev) => prev.filter((b) => b.instanceId !== selectedId));
+                  setSelectedId(null);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-600 hover:text-white disabled:opacity-40 whitespace-nowrap"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Хориҷ
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Substance Info Modal */}
+      {inspectedSubstance && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-700 bg-[#111622] p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
+              <div>
+                <h3 className="text-lg font-semibold text-slate-100">
+                  {inspectedSubstance.name}{' '}
+                  <span className="font-mono text-cyan-400">({inspectedSubstance.formula})</span>
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {inspectedSubstance.group} · {inspectedSubstance.classLabel}
+                </p>
+              </div>
+              <button
+                onClick={() => setInspectedSubstance(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3 text-sm">
+              <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-800 bg-[#0B0E14] p-3 text-xs">
+                <div>
+                  <div className="text-slate-400">Массаи молярӣ</div>
+                  <div className="mt-0.5 font-mono font-semibold text-slate-100 tabular-nums">
+                    {inspectedSubstance.molarMass} г/мол
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-400">Ҳолат / Зичӣ</div>
+                  <div className="mt-0.5 font-mono font-semibold text-slate-100 tabular-nums">
+                    {inspectedSubstance.state} ({inspectedSubstance.densityGPerMl})
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-400">t_ҷӯшиш</div>
+                  <div className="mt-0.5 font-mono font-semibold text-slate-100 tabular-nums">
+                    {inspectedSubstance.boilingPointC !== null
+                      ? `${inspectedSubstance.boilingPointC}°C`
+                      : 'Таҷзия мешавад'}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-medium text-slate-400">Хусусиятҳои физикӣ</div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-200">
+                  {inspectedSubstance.physicalProperties}
+                </p>
+              </div>
+
+              <div>
+                <div className="text-xs font-medium text-slate-400">Хусусиятҳои химиявӣ</div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-200">
+                  {inspectedSubstance.chemicalProperties}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                  <AlertTriangle className="h-4 w-4" />
+                  Сатҳи хавф: {inspectedSubstance.hazardLevel}
+                </div>
+                <p className="mt-1 text-xs text-amber-100/90">
+                  {inspectedSubstance.safetyPrecautions}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2 border-t border-slate-800 pt-4">
+              <button
+                onClick={() => setInspectedSubstance(null)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              >
+                Пӯшидан
+              </button>
+              <button
+                onClick={() => {
+                  handleAddSubstanceToSelected(inspectedSubstance);
+                  setInspectedSubstance(null);
+                }}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                Ба таҷҳизот илова кардан
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reaction Results Modal */}
+      {resultModalData && (
+        <ReactionResultModal
+          reaction={resultModalData.reaction}
+          vessel={resultModalData.vessel}
+          benchItems={benchItems}
+          onClose={() => setResultModalData(null)}
+          onSaveExperiment={onSaveExperiment}
+        />
+      )}
+    </div>
+  );
+}
