@@ -1,6 +1,7 @@
 import { useFrame } from '@react-three/fiber';
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { getLabMaterialPack, getVaporSmokeTexture } from './labMaterials';
 
 const _dummy = new THREE.Object3D();
 
@@ -15,22 +16,22 @@ interface BubblesProps {
 
 export function RisingBubbles({
   active,
-  color = '#e2e8f0',
+  color = '#f8fafc',
   intensity = 0.6,
   radius,
   baseY,
   height,
 }: BubblesProps) {
-  const count = 28;
+  const count = 42;
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const seeds = useMemo(
     () =>
       Array.from({ length: count }, (_, i) => ({
         angle: (i * 2.39996) % (Math.PI * 2),
-        rFactor: 0.15 + ((i * 37) % 100) / 130,
-        speed: 0.55 + ((i * 53) % 100) / 110,
+        rFactor: 0.08 + ((i * 37) % 100) / 118,
+        speed: 0.62 + ((i * 53) % 100) / 95,
         phase: ((i * 19) % 100) / 100,
-        size: 0.014 + ((i * 13) % 10) * 0.0024,
+        size: 0.0055 + ((i * 17) % 12) * 0.0014,
       })),
     [],
   );
@@ -44,7 +45,7 @@ export function RisingBubbles({
     }
     mesh.visible = true;
     const t = clock.getElapsedTime();
-    const activeCount = Math.max(5, Math.floor(count * intensity));
+    const activeCount = Math.max(8, Math.floor(count * intensity));
 
     for (let i = 0; i < count; i++) {
       if (i >= activeCount) {
@@ -55,15 +56,18 @@ export function RisingBubbles({
       }
       const s = seeds[i];
       const progress = (t * s.speed + s.phase) % 1;
-      const y = baseY + progress * Math.max(0.1, height);
+      // Accelerating buoyancy rise
+      const easedP = progress * (0.65 + 0.35 * progress);
+      const y = baseY + easedP * Math.max(0.08, height);
       const r = radius * s.rFactor;
-      const wobble = Math.sin(t * 5 + i) * 0.015;
+      const wobble = Math.sin(t * 6.5 + i * 1.4) * 0.011;
       _dummy.position.set(
         Math.cos(s.angle) * r + wobble,
         y,
         Math.sin(s.angle) * r - wobble,
       );
-      _dummy.scale.setScalar(s.size * (0.7 + progress * 0.6));
+      const popScale = progress > 0.94 ? (1 - progress) / 0.06 : 1;
+      _dummy.scale.setScalar(s.size * (0.7 + progress * 0.65) * popScale);
       _dummy.updateMatrix();
       mesh.setMatrixAt(i, _dummy.matrix);
     }
@@ -72,13 +76,16 @@ export function RisingBubbles({
 
   return (
     <instancedMesh ref={meshRef} args={[undefined, undefined, count]} frustumCulled={false}>
-      <sphereGeometry args={[1, 8, 8]} />
-      <meshStandardMaterial
+      <sphereGeometry args={[1, 10, 10]} />
+      <meshPhysicalMaterial
         color={color}
-        roughness={0.1}
-        metalness={0.1}
+        roughness={0.03}
+        metalness={0.02}
+        clearcoat={1.0}
+        ior={1.33}
         transparent
-        opacity={0.82}
+        opacity={0.72}
+        envMapIntensity={1.8}
       />
     </instancedMesh>
   );
@@ -89,6 +96,7 @@ interface VaporProps {
   color?: string;
   originY: number;
   spread?: number;
+  density?: number;
 }
 
 export function RisingVapor({
@@ -96,60 +104,136 @@ export function RisingVapor({
   color = '#e2e8f0',
   originY,
   spread = 0.14,
+  density = 0.52,
 }: VaporProps) {
-  const count = 16;
-  const meshRef = useRef<THREE.InstancedMesh>(null);
-  const seeds = useMemo(
-    () =>
-      Array.from({ length: count }, (_, i) => ({
-        angle: (i * 1.9) % (Math.PI * 2),
-        speed: 0.42 + (i % 5) * 0.08,
-        phase: (i * 0.13) % 1,
-        r: (i % 4) * 0.25,
-      })),
-    [],
+  const count = 38;
+  const smokeTex = useMemo(() => getVaporSmokeTexture(), []);
+
+  const geometry = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    const positions = new Float32Array(count * 3);
+    const seeds = new Float32Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      seeds[i * 4 + 0] = (i * 0.173) % 1; // phase
+      seeds[i * 4 + 1] = (i * 2.39996) % (Math.PI * 2); // azimuth
+      seeds[i * 4 + 2] = 0.35 + ((i * 37) % 100) / 140; // speed
+      seeds[i * 4 + 3] = 0.65 + ((i * 29) % 100) / 140; // size scale
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
+    return geo;
+  }, []);
+
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uOriginY: { value: originY },
+      uSpread: { value: spread },
+      uColor: { value: new THREE.Color(color) },
+      uOpacity: { value: density },
+      uTex: { value: smokeTex },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [smokeTex],
   );
+
+  const shaderMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms,
+        transparent: true,
+        depthWrite: false,
+        vertexShader: `
+          attribute vec4 aSeed;
+          uniform float uTime;
+          uniform float uOriginY;
+          uniform float uSpread;
+          varying float vAlpha;
+          varying float vRot;
+          void main() {
+            float p = fract(uTime * aSeed.z * 0.42 + aSeed.x);
+            float rise = p * 1.15;
+            float rad = uSpread * (0.22 + pow(p, 0.85) * 1.85);
+            float swirlAng = aSeed.y + uTime * 0.55 + p * 2.6;
+            vec3 pos = vec3(
+              cos(swirlAng) * rad + sin(uTime * 1.3 + aSeed.x * 12.0) * 0.03 * p,
+              uOriginY + rise,
+              sin(swirlAng) * rad + cos(uTime * 1.1 + aSeed.x * 9.0) * 0.03 * p
+            );
+            vAlpha = smoothstep(0.0, 0.16, p) * (1.0 - smoothstep(0.45, 1.0, p));
+            vRot = aSeed.y + uTime * (0.45 - mod(aSeed.x * 10.0, 0.9)) + p * 1.8;
+            vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+            gl_Position = projectionMatrix * mvPos;
+            float worldSize = (0.09 + p * 0.24) * aSeed.w;
+            gl_PointSize = clamp(worldSize * (420.0 / max(0.5, -mvPos.z)), 6.0, 160.0);
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uTex;
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          varying float vAlpha;
+          varying float vRot;
+          void main() {
+            vec2 uv = gl_PointCoord - 0.5;
+            float c = cos(vRot);
+            float s = sin(vRot);
+            vec2 ruv = vec2(c * uv.x - s * uv.y, s * uv.x + c * uv.y) + 0.5;
+            vec4 tex = texture2D(uTex, ruv);
+            float a = tex.a * vAlpha * uOpacity;
+            if (a < 0.008) discard;
+            gl_FragColor = vec4(uColor, a);
+          }
+        `,
+      }),
+    [uniforms],
+  );
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose();
+      shaderMat.dispose();
+    };
+  }, [geometry, shaderMat]);
+
+  const pointsRef = useRef<THREE.Points>(null);
 
   useFrame(({ clock }) => {
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    if (!active) {
-      mesh.visible = false;
-      return;
+    uniforms.uOriginY.value = originY;
+    uniforms.uSpread.value = spread;
+    uniforms.uColor.value.set(color);
+    // Colored vapors (NO2, Br2, Cl2) AND dark carbon soot smoke (benzene, acetylene, phenol) look denser than colorless steam
+    const col = uniforms.uColor.value;
+    const chroma = Math.max(col.r, col.g, col.b) - Math.min(col.r, col.g, col.b);
+    const darkness = 1.0 - (col.r + col.g + col.b) / 3.0;
+    uniforms.uOpacity.value = THREE.MathUtils.clamp(
+      density * (0.55 + chroma * 0.65 + darkness * 0.72),
+      0.2,
+      0.78,
+    );
+    uniforms.uTime.value = clock.getElapsedTime();
+    if (pointsRef.current) {
+      pointsRef.current.visible = active;
     }
-    mesh.visible = true;
-    const t = clock.getElapsedTime();
-
-    for (let i = 0; i < count; i++) {
-      const s = seeds[i];
-      const p = (t * s.speed + s.phase) % 1;
-      const y = originY + p * 0.92;
-      const rad = spread * (0.28 + p * 1.45) * (0.5 + s.r);
-      _dummy.position.set(
-        Math.cos(s.angle + t * 0.6) * rad,
-        y,
-        Math.sin(s.angle + t * 0.6) * rad,
-      );
-      const scale = (0.048 + p * 0.085) * Math.sin(p * Math.PI);
-      _dummy.scale.setScalar(Math.max(0.001, scale));
-      _dummy.updateMatrix();
-      mesh.setMatrixAt(i, _dummy.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
   });
 
-  return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, count]} frustumCulled={false}>
-      <sphereGeometry args={[1, 8, 8]} />
-      <meshStandardMaterial
-        color={color}
-        transparent
-        opacity={0.34}
-        depthWrite={false}
-        roughness={1}
-      />
-    </instancedMesh>
-  );
+  return <points ref={pointsRef} geometry={geometry} material={shaderMat} frustumCulled={false} visible={active} />;
+}
+
+let cachedFlameGeo: THREE.LatheGeometry | null = null;
+function getFlameTeardropGeo(): THREE.LatheGeometry {
+  if (cachedFlameGeo) return cachedFlameGeo;
+  const pts: THREE.Vector2[] = [];
+  const steps = 18;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    // Teardrop profile from base (y=0) to tip (y=0.30)
+    const r = Math.sin(Math.pow(t, 0.58) * Math.PI) * (1 - t * 0.42) * 0.068;
+    pts.push(new THREE.Vector2(Math.max(0.001, r), t * 0.3));
+  }
+  const geo = new THREE.LatheGeometry(pts, 24);
+  cachedFlameGeo = geo;
+  return geo;
 }
 
 interface FlameProps {
@@ -167,26 +251,84 @@ export function AnimatedFlame({
   primaryColor = '#f97316',
   innerColor = '#38bdf8',
 }: FlameProps) {
-  const outerRef = useRef<THREE.Mesh>(null);
-  const innerRef = useRef<THREE.Mesh>(null);
+  const flameGeo = useMemo(() => getFlameTeardropGeo(), []);
+  const lightRef = useRef<THREE.PointLight>(null);
+
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uOuterColor: { value: new THREE.Color(primaryColor) },
+      uInnerColor: { value: new THREE.Color(innerColor) },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const flameMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          uniform float uTime;
+          varying float vH;
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          void main() {
+            vH = clamp(position.y / 0.30, 0.0, 1.0);
+            vec3 p = position;
+            float sway = sin(uTime * 12.0 + vH * 5.0) * 0.014 * vH * vH;
+            float swayZ = cos(uTime * 9.5 + vH * 4.5) * 0.011 * vH * vH;
+            p.x += sway;
+            p.z += swayZ;
+            p.y *= 1.0 + sin(uTime * 17.0) * 0.06 * vH;
+            vec4 mv = modelViewMatrix * vec4(p, 1.0);
+            vViewPos = -mv.xyz;
+            vNormalView = normalize(normalMatrix * normal);
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform vec3 uOuterColor;
+          uniform vec3 uInnerColor;
+          varying float vH;
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          void main() {
+            vec3 viewDir = normalize(vViewPos);
+            float coreFacing = abs(dot(normalize(vNormalView), viewDir));
+            float flicker = 0.88 + 0.12 * sin(uTime * 21.0 - vH * 8.0);
+            // Blue/cyan ethanol base transitioning to bright yellow-white core and orange tip
+            vec3 hotCore = vec3(1.0, 0.96, 0.78);
+            vec3 col = mix(uInnerColor, hotCore, smoothstep(0.18, 0.45, vH));
+            col = mix(col, uOuterColor, smoothstep(0.42, 0.88, vH));
+            float rimFade = smoothstep(0.08, 0.75, coreFacing);
+            float verticalAlpha = smoothstep(0.0, 0.08, vH) * (1.0 - smoothstep(0.62, 1.0, vH));
+            float alpha = clamp(rimFade * verticalAlpha * flicker * 1.15, 0.0, 0.94);
+            gl_FragColor = vec4(col * 1.18, alpha);
+          }
+        `,
+      }),
+    [uniforms],
+  );
+
+  useEffect(() => {
+    return () => {
+      flameMat.dispose();
+    };
+  }, [flameMat]);
 
   useFrame(({ clock }) => {
     if (!active) return;
     const t = clock.getElapsedTime();
-    if (outerRef.current) {
-      outerRef.current.scale.set(
-        1 + Math.sin(t * 14) * 0.08,
-        1 + Math.sin(t * 19 + 1) * 0.14,
-        1 + Math.cos(t * 13) * 0.08,
-      );
-      outerRef.current.rotation.z = Math.sin(t * 9) * 0.06;
-    }
-    if (innerRef.current) {
-      innerRef.current.scale.set(
-        1 + Math.cos(t * 17) * 0.06,
-        1 + Math.sin(t * 21) * 0.1,
-        1,
-      );
+    uniforms.uTime.value = t;
+    uniforms.uOuterColor.value.set(primaryColor);
+    uniforms.uInnerColor.value.set(innerColor);
+    if (lightRef.current) {
+      lightRef.current.intensity = 1.05 + Math.sin(t * 18) * 0.14;
     }
   });
 
@@ -194,28 +336,20 @@ export function AnimatedFlame({
 
   return (
     <group position={position} scale={scale}>
-      <mesh ref={outerRef} position={[0, 0.14, 0]}>
-        <coneGeometry args={[0.075, 0.28, 12]} />
-        <meshBasicMaterial color={primaryColor} transparent opacity={0.84} />
-      </mesh>
-      <mesh ref={innerRef} position={[0, 0.09, 0]}>
-        <coneGeometry args={[0.042, 0.18, 10]} />
-        <meshBasicMaterial color={innerColor} transparent opacity={0.95} />
-      </mesh>
-      <pointLight position={[0, 0.15, 0]} color={primaryColor} intensity={0.95} distance={2.8} />
+      <mesh geometry={flameGeo} material={flameMat} renderOrder={7} />
+      <pointLight ref={lightRef} position={[0, 0.14, 0]} color={primaryColor} intensity={1.05} distance={2.8} />
     </group>
   );
 }
 
 /**
- * Smoothly interpolates solution color & opacity over time so color transitions
- * (e.g., orange bromine -> colorless, blue Cu(OH)2 -> brick-red Cu2O) appear gradual and natural.
+ * Glossy optical solution material with smooth chemical color & transmission transitions.
  */
 export function AnimatedSolutionMaterial({
   color,
   opacity,
-  roughness = 0.15,
-  metalness = 0.02,
+  roughness = 0.06,
+  metalness = 0.0,
   side = THREE.FrontSide,
 }: {
   color: string;
@@ -224,7 +358,7 @@ export function AnimatedSolutionMaterial({
   metalness?: number;
   side?: THREE.Side;
 }) {
-  const matRef = useRef<THREE.MeshStandardMaterial>(null);
+  const matRef = useRef<THREE.MeshPhysicalMaterial>(null);
   const targetColor = useMemo(() => new THREE.Color(color), [color]);
 
   useFrame((_, delta) => {
@@ -236,89 +370,122 @@ export function AnimatedSolutionMaterial({
   });
 
   return (
-    <meshStandardMaterial
+    <meshPhysicalMaterial
       ref={matRef}
       color={color}
       transparent
       opacity={opacity}
       roughness={roughness}
       metalness={metalness}
+      clearcoat={1.0}
+      clearcoatRoughness={0.03}
+      ior={1.333}
       side={side}
     />
   );
 }
 
 /**
- * Renders visible 3D solid lumps / powder mounds (e.g. CaC2, CuO, Na, glucose)
- * at the bottom of a vessel.
+ * Granular mineral / metallic / powder lumps (CaC2 stones, CuO powder granules, Na metal chunks, etc.).
  */
 export function SolidChunksLayer({
   active,
   color = '#64748b',
   radius = 0.12,
   baseY = 0.06,
+  isSoftwareGl = false,
 }: {
   active?: boolean;
   color?: string;
   radius?: number;
   baseY?: number;
+  isSoftwareGl?: boolean;
 }) {
+  const mats = useMemo(() => getLabMaterialPack(isSoftwareGl), [isSoftwareGl]);
   const chunks = useMemo(
     () => [
-      { pos: [0, 0.02, 0], rot: [0.3, 0.5, 0.2], s: 1.0 },
-      { pos: [0.42, 0.015, 0.28], rot: [0.8, 0.2, 0.4], s: 0.78 },
-      { pos: [-0.4, 0.018, 0.22], rot: [0.2, 1.1, 0.6], s: 0.85 },
-      { pos: [0.15, 0.015, -0.42], rot: [1.0, 0.4, 0.1], s: 0.72 },
-      { pos: [-0.25, 0.02, -0.32], rot: [0.5, 0.9, 0.8], s: 0.68 },
+      { pos: [0, 0.018, 0], rot: [0.3, 0.5, 0.2], s: [1.15, 0.72, 0.95] as [number, number, number], shade: 1.0 },
+      { pos: [0.42, 0.014, 0.28], rot: [0.8, 0.2, 0.4], s: [0.85, 0.68, 0.92] as [number, number, number], shade: 0.88 },
+      { pos: [-0.4, 0.016, 0.22], rot: [0.2, 1.1, 0.6], s: [0.95, 0.75, 0.78] as [number, number, number], shade: 1.08 },
+      { pos: [0.15, 0.014, -0.42], rot: [1.0, 0.4, 0.1], s: [0.78, 0.65, 0.88] as [number, number, number], shade: 0.92 },
+      { pos: [-0.25, 0.018, -0.32], rot: [0.5, 0.9, 0.8], s: [0.74, 0.62, 0.76] as [number, number, number], shade: 0.85 },
+      { pos: [0.28, 0.022, 0.04], rot: [1.3, 0.7, 0.3], s: [0.62, 0.55, 0.68] as [number, number, number], shade: 1.05 },
+      { pos: [-0.14, 0.02, 0.38], rot: [0.4, 1.5, 0.9], s: [0.58, 0.5, 0.64] as [number, number, number], shade: 0.95 },
     ],
     [],
   );
 
   if (!active) return null;
 
-  const chunkSize = Math.max(0.022, Math.min(0.052, radius * 0.28));
+  const baseCol = new THREE.Color(color);
+  const lowerCol = color.toLowerCase();
+  // Detect metallic sodium / reduced metallic copper vs matte porous carbon char vs mineral solid
+  const isSodiumMetal = lowerCol === '#cbd5e1';
+  const isReducedCopper = lowerCol === '#b45309' || lowerCol === '#c2410c';
+  const isCharredCarbon = lowerCol === '#1c1917' || lowerCol === '#171717' || lowerCol === '#18181b';
+  const isMetallic = isSodiumMetal || isReducedCopper;
+  const chunkSize = Math.max(0.019, Math.min(0.048, radius * 0.27));
 
   return (
     <group position={[0, baseY, 0]}>
-      {chunks.map((c, idx) => (
-        <mesh
-          key={idx}
-          position={[c.pos[0] * radius, c.pos[1], c.pos[2] * radius]}
-          rotation={[c.rot[0], c.rot[1], c.rot[2]]}
-          scale={c.s}
-        >
-          <dodecahedronGeometry args={[chunkSize, 0]} />
-          <meshStandardMaterial color={color} roughness={0.78} metalness={0.12} />
-        </mesh>
-      ))}
+      {chunks.map((c, idx) => {
+        const col = baseCol.clone().multiplyScalar(c.shade);
+        return (
+          <mesh
+            key={idx}
+            position={[c.pos[0] * radius, c.pos[1], c.pos[2] * radius]}
+            rotation={[c.rot[0], c.rot[1], c.rot[2]]}
+            scale={c.s}
+            castShadow
+          >
+            {isSodiumMetal ? (
+              <boxGeometry args={[chunkSize * 1.4, chunkSize * 1.1, chunkSize * 1.2]} />
+            ) : (
+              <icosahedronGeometry args={[chunkSize, 1]} />
+            )}
+            <meshStandardMaterial
+              color={col}
+              normalMap={mats.mineralNormalMap}
+              roughnessMap={mats.mineralRoughnessMap}
+              normalScale={new THREE.Vector2(0.85, 0.85)}
+              roughness={isMetallic ? 0.3 : isCharredCarbon ? 0.96 : 0.84}
+              metalness={isSodiumMetal ? 0.86 : isReducedCopper ? 0.74 : 0.04}
+            />
+          </mesh>
+        );
+      })}
     </group>
   );
 }
 
 /**
- * Renders shimmering crystalline salt grains / precipitate crystals formed by a reaction.
+ * Faceted translucent salt/sugar crystals formed by precipitation or crystallization.
  */
 export function SaltCrystalsLayer({
   active,
   color = '#f8fafc',
   radius = 0.14,
   baseY = 0.06,
+  isSoftwareGl = false,
 }: {
   active?: boolean;
   color?: string;
   radius?: number;
   baseY?: number;
+  isSoftwareGl?: boolean;
 }) {
   const grains = useMemo(
     () =>
-      Array.from({ length: 12 }, (_, i) => {
-        const a = (i * 2.4) % (Math.PI * 2);
-        const r = 0.15 + ((i * 29) % 70) / 100;
+      Array.from({ length: 18 }, (_, i) => {
+        const a = (i * 2.3999) % (Math.PI * 2);
+        const r = 0.12 + ((i * 29) % 78) / 100;
         return {
           x: Math.cos(a) * r,
           z: Math.sin(a) * r,
+          rx: (i * 0.5) % 1.2,
           ry: (i * 0.9) % Math.PI,
-          s: 0.7 + (i % 4) * 0.18,
+          s: 0.6 + (i % 5) * 0.16,
+          isCubic: i % 3 === 0,
         };
       }),
     [],
@@ -326,24 +493,33 @@ export function SaltCrystalsLayer({
 
   if (!active) return null;
 
-  const crystalSize = Math.max(0.016, Math.min(0.036, radius * 0.2));
+  const crystalSize = Math.max(0.014, Math.min(0.032, radius * 0.18));
 
   return (
     <group position={[0, baseY, 0]}>
       {grains.map((g, idx) => (
         <mesh
           key={idx}
-          position={[g.x * radius, crystalSize * 0.6, g.z * radius]}
-          rotation={[0.4, g.ry, 0.3]}
-          scale={[g.s, g.s * 1.25, g.s]}
+          position={[g.x * radius, crystalSize * 0.55, g.z * radius]}
+          rotation={[g.rx, g.ry, 0.25]}
+          scale={[g.s, g.s * 1.35, g.s]}
         >
-          <octahedronGeometry args={[crystalSize, 0]} />
-          <meshStandardMaterial
+          {g.isCubic ? (
+            <boxGeometry args={[crystalSize * 1.3, crystalSize * 1.3, crystalSize * 1.3]} />
+          ) : (
+            <octahedronGeometry args={[crystalSize, 0]} />
+          )}
+          <meshPhysicalMaterial
             color={color}
-            roughness={0.18}
-            metalness={0.22}
-            emissive={color}
-            emissiveIntensity={0.08}
+            roughness={0.08}
+            metalness={0.05}
+            clearcoat={1.0}
+            clearcoatRoughness={0.05}
+            ior={1.54}
+            transmission={isSoftwareGl ? 0 : 0.42}
+            transparent
+            opacity={0.92}
+            envMapIntensity={1.6}
           />
         </mesh>
       ))}
@@ -352,7 +528,90 @@ export function SaltCrystalsLayer({
 }
 
 /**
- * Animated pouring liquid stream or falling solid chunks when a substance is added to a vessel.
+ * Granular settled precipitate bed + slowly descending flocculent precipitate particles.
+ */
+export function PrecipitateBedLayer({
+  active,
+  color = '#c2410c',
+  radius = 0.2,
+  baseY = 0.03,
+  height = 0.045,
+  isSoftwareGl = false,
+}: {
+  active?: boolean;
+  color?: string;
+  radius?: number;
+  baseY?: number;
+  height?: number;
+  isSoftwareGl?: boolean;
+}) {
+  const mats = useMemo(() => getLabMaterialPack(isSoftwareGl), [isSoftwareGl]);
+  const flocRef = useRef<THREE.InstancedMesh>(null);
+  const count = 24;
+  const seeds = useMemo(
+    () =>
+      Array.from({ length: count }, (_, i) => ({
+        a: (i * 2.4) % (Math.PI * 2),
+        r: 0.15 + ((i * 31) % 75) / 100,
+        speed: 0.14 + ((i * 19) % 100) / 500,
+        phase: ((i * 23) % 100) / 100,
+        s: 0.006 + (i % 4) * 0.0025,
+      })),
+    [],
+  );
+
+  useFrame(({ clock }) => {
+    const mesh = flocRef.current;
+    if (!mesh) return;
+    if (!active) {
+      mesh.visible = false;
+      return;
+    }
+    mesh.visible = true;
+    const t = clock.getElapsedTime();
+    for (let i = 0; i < count; i++) {
+      const s = seeds[i];
+      const p = (t * s.speed + s.phase) % 1;
+      // Gently drift downward toward settled bed
+      const y = baseY + height + (1 - p) * Math.max(0.08, radius * 0.75);
+      const driftX = Math.sin(t * 1.4 + i) * 0.012;
+      _dummy.position.set(
+        Math.cos(s.a) * radius * s.r + driftX,
+        y,
+        Math.sin(s.a) * radius * s.r - driftX,
+      );
+      _dummy.scale.setScalar(s.s * Math.sin(p * Math.PI));
+      _dummy.updateMatrix();
+      mesh.setMatrixAt(i, _dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+
+  if (!active) return null;
+
+  return (
+    <group>
+      <mesh position={[0, baseY + height * 0.4, 0]} receiveShadow>
+        <cylinderGeometry args={[radius * 0.88, radius, height, 28]} />
+        <meshStandardMaterial
+          color={color}
+          normalMap={mats.mineralNormalMap}
+          roughnessMap={mats.mineralRoughnessMap}
+          normalScale={new THREE.Vector2(1.1, 1.1)}
+          roughness={0.88}
+          metalness={0.04}
+        />
+      </mesh>
+      <instancedMesh ref={flocRef} args={[undefined, undefined, count]} frustumCulled={false}>
+        <dodecahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color={color} roughness={0.9} transparent opacity={0.78} />
+      </instancedMesh>
+    </group>
+  );
+}
+
+/**
+ * Glossy optical liquid stream or tumbling solid grains with splash ripple ring when substances are added.
  */
 export function PouringStreamEffect({
   timestamp,
@@ -368,6 +627,7 @@ export function PouringStreamEffect({
   targetY: number;
 }) {
   const streamRef = useRef<THREE.Mesh>(null);
+  const rippleRef = useRef<THREE.Mesh>(null);
   const dropletsRef = useRef<THREE.InstancedMesh>(null);
   const groupRef = useRef<THREE.Group>(null);
 
@@ -379,30 +639,39 @@ export function PouringStreamEffect({
       return;
     }
     const elapsed = (Date.now() - timestamp) / 1000;
-    if (elapsed < 0 || elapsed > 1.45) {
+    if (elapsed < 0 || elapsed > 1.5) {
       group.visible = false;
       return;
     }
     group.visible = true;
-    const progress = elapsed / 1.45;
-    const startY = mouthY + 0.42;
+    const progress = elapsed / 1.5;
+    const startY = mouthY + 0.44;
     const span = Math.max(0.25, startY - targetY);
 
     if (streamRef.current) {
       if (isSolid) {
         streamRef.current.visible = false;
       } else {
-        streamRef.current.visible = progress < 0.85;
-        const fade = progress < 0.15 ? progress / 0.15 : progress > 0.65 ? (0.85 - progress) / 0.2 : 1;
+        streamRef.current.visible = progress < 0.84;
+        const fade = progress < 0.14 ? progress / 0.14 : progress > 0.64 ? (0.84 - progress) / 0.2 : 1;
         streamRef.current.scale.set(Math.max(0.01, fade), 1, Math.max(0.01, fade));
         streamRef.current.position.y = targetY + span / 2;
       }
     }
 
+    if (rippleRef.current) {
+      const rp = Math.max(0, (progress - 0.12) / 0.78);
+      rippleRef.current.visible = rp > 0 && rp < 1;
+      const rScale = 0.25 + rp * 1.4;
+      rippleRef.current.scale.set(rScale, rScale, 1);
+      const rMat = rippleRef.current.material as THREE.MeshBasicMaterial;
+      rMat.opacity = (1 - rp) * 0.58;
+    }
+
     if (dropletsRef.current) {
-      const count = 6;
+      const count = 10;
       for (let i = 0; i < count; i++) {
-        const localP = (progress * 1.5 - i * 0.14);
+        const localP = progress * 1.55 - i * 0.085;
         if (localP <= 0 || localP >= 1) {
           _dummy.scale.setScalar(0);
           _dummy.updateMatrix();
@@ -410,11 +679,11 @@ export function PouringStreamEffect({
           continue;
         }
         const y = startY - localP * localP * span;
-        const jitterX = Math.sin(i * 2.1) * 0.028;
-        const jitterZ = Math.cos(i * 1.7) * 0.028;
+        const jitterX = Math.sin(i * 2.4) * (isSolid ? 0.042 : 0.022);
+        const jitterZ = Math.cos(i * 1.9) * (isSolid ? 0.042 : 0.022);
         _dummy.position.set(jitterX, y, jitterZ);
-        _dummy.rotation.set(localP * 4, i, localP * 2);
-        _dummy.scale.setScalar(isSolid ? 0.03 : 0.022);
+        _dummy.rotation.set(localP * 5, i * 1.1, localP * 3);
+        _dummy.scale.setScalar(isSolid ? 0.024 + (i % 3) * 0.005 : 0.018);
         _dummy.updateMatrix();
         dropletsRef.current.setMatrixAt(i, _dummy.matrix);
       }
@@ -425,12 +694,29 @@ export function PouringStreamEffect({
   return (
     <group ref={groupRef} visible={false}>
       <mesh ref={streamRef} position={[0, targetY + 0.3, 0]}>
-        <cylinderGeometry args={[0.016, 0.011, Math.max(0.3, mouthY + 0.42 - targetY), 10]} />
-        <meshStandardMaterial color={color} transparent opacity={0.82} roughness={0.1} />
+        <cylinderGeometry args={[0.015, 0.009, Math.max(0.3, mouthY + 0.44 - targetY), 14]} />
+        <meshPhysicalMaterial
+          color={color}
+          transparent
+          opacity={0.78}
+          roughness={0.04}
+          clearcoat={1.0}
+          ior={1.333}
+        />
       </mesh>
-      <instancedMesh ref={dropletsRef} args={[undefined, undefined, 6]} frustumCulled={false}>
-        {isSolid ? <dodecahedronGeometry args={[1, 0]} /> : <sphereGeometry args={[1, 8, 8]} />}
-        <meshStandardMaterial color={color} roughness={isSolid ? 0.75 : 0.15} />
+      <mesh ref={rippleRef} position={[0, targetY + 0.005, 0]} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
+        <ringGeometry args={[0.035, 0.055, 24]} />
+        <meshBasicMaterial color="#ffffff" transparent opacity={0.5} side={THREE.DoubleSide} />
+      </mesh>
+      <instancedMesh ref={dropletsRef} args={[undefined, undefined, 10]} frustumCulled={false}>
+        {isSolid ? <icosahedronGeometry args={[1, 0]} /> : <sphereGeometry args={[1, 10, 10]} />}
+        <meshPhysicalMaterial
+          color={color}
+          roughness={isSolid ? 0.78 : 0.05}
+          clearcoat={isSolid ? 0.1 : 1.0}
+          transparent={!isSolid}
+          opacity={isSolid ? 1 : 0.85}
+        />
       </instancedMesh>
     </group>
   );

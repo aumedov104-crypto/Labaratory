@@ -516,6 +516,14 @@ export function VirtualLabWorkspace({
   const handleIgniteWithMatchstick = () => {
     if (!selectedItem) return;
 
+    const gasNameMap: Record<string, string> = {
+      acetylene: 'ацетилен (C₂H₂)',
+      ethylene: 'этилен (C₂H₄)',
+      methane: 'метан (CH₄)',
+      ethane: 'этан (C₂H₆)',
+      hydrogen: 'гидроген (H₂)',
+    };
+
     // 1. Selected item is gas_delivery_tube
     if (selectedItem.equipmentId === 'gas_delivery_tube') {
       const emitted = selectedEvaluation?.visual.emittedGas;
@@ -535,9 +543,10 @@ export function VirtualLabWorkspace({
       } else {
         labSounds.playFlameToggle(false);
       }
+      const gasLabel = gasNameMap[emitted] || 'газ';
       showToast(
         nextIgnited
-          ? 'Гугирдчӯб газро даргиронид — аланга дар нӯги найчаи газгузар!'
+          ? `Гугирдчӯб ${gasLabel}-ро дар нӯги найча даргиронид!`
           : 'Алангаи нӯги найча хомӯш карда шуд',
       );
       return;
@@ -549,7 +558,7 @@ export function VirtualLabWorkspace({
       const myPos = resolveDockingTransform(selectedItem, benchItems).position;
 
       // Check connected or nearest gas_delivery_tube first
-      let targetTube =
+      const targetTube =
         benchItems.find(
           (b) => b.equipmentId === 'gas_delivery_tube' && b.instanceId === selectedItem.connectedToId,
         ) ||
@@ -573,6 +582,7 @@ export function VirtualLabWorkspace({
           : null;
         if (srcEval?.visual.gasFlammable) {
           const tubeId = targetTube.instanceId;
+          const gasLabel = gasNameMap[srcEval.visual.emittedGas || ''] || 'газ';
           setBenchItems((prev) =>
             prev.map((it) => {
               if (it.instanceId === selectedItem.instanceId) {
@@ -591,7 +601,7 @@ export function VirtualLabWorkspace({
           }
           showToast(
             nextLit
-              ? 'Гугирдчӯб гази ацетиленро дар нӯги найчаи газгузар даргиронид!'
+              ? `Гугирдчӯб гази ${gasLabel}-ро дар нӯги найчаи газгузар даргиронид!`
               : 'Гугирдчӯб ва аланга хомӯш карда шуданд',
           );
           return;
@@ -653,6 +663,7 @@ export function VirtualLabWorkspace({
         return;
       }
       const nextIgnited = !attachedTube.isIgnited;
+      const gasLabel = gasNameMap[selectedEvaluation.visual.emittedGas] || 'газ';
       setBenchItems((prev) =>
         prev.map((it) =>
           it.instanceId === attachedTube.instanceId ? { ...it, isIgnited: nextIgnited } : it,
@@ -665,24 +676,41 @@ export function VirtualLabWorkspace({
       }
       showToast(
         nextIgnited
-          ? 'Гази ацетилен дар нӯги найчаи газгузар бо гугирдчӯб оташ гирифт!'
+          ? `Гази ${gasLabel} дар нӯги найчаи газгузар бо гугирдчӯб оташ гирифт!`
           : 'Аланга хомӯш карда шуд',
       );
       return;
     }
 
+    // 5. Direct ignition test on any vessel containing solid, liquid, or gas
+    if (selectedItem.contents.length === 0) {
+      showToast('Зарф холӣ аст — аввал моддаи сахт, моеъ ё газ илова кунед!');
+      return;
+    }
+
     const nextIgnited = !selectedItem.isIgnited;
+    const evalNext = evaluateReaction({
+      equipmentId: selectedItem.equipmentId,
+      contents: selectedItem.contents,
+      temperatureC: selectedItem.temperatureC,
+      isHeating: selectedItem.isHeating,
+      isIgnited: nextIgnited,
+      isMixed: selectedItem.isMixed,
+      linkedSourceEvaluation: selectedLinkedEvaluation,
+    });
+
     updateSelected((it) => ({ ...it, isIgnited: nextIgnited }));
     if (nextIgnited) {
-      labSounds.playIgnitionWhoosh();
+      if (evalNext.visual.hasFlame) {
+        labSounds.playIgnitionWhoosh();
+      } else {
+        labSounds.playFlameToggle(false);
+      }
+      showToast(evalNext.statusHint);
     } else {
       labSounds.playFlameToggle(false);
+      showToast('Аланга хомӯш карда шуд');
     }
-    showToast(
-      nextIgnited
-        ? 'Бо гугирдчӯб санҷида шуд — оташгирӣ фаъол!'
-        : 'Аланга хомӯш карда шуд',
-    );
   };
 
   const handleTransferContents = () => {

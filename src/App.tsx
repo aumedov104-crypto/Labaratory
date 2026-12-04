@@ -9,6 +9,7 @@ import { QuizPage } from './components/pages/QuizPage';
 import { SettingsPage } from './components/pages/SettingsPage';
 import { SubstancesPage } from './components/pages/SubstancesPage';
 import { TheoryPage } from './components/pages/TheoryPage';
+import { VideoLessonsPage } from './components/pages/VideoLessonsPage';
 import { EQUIPMENT_MAP } from './data/equipment';
 import {
   AppSettings,
@@ -18,6 +19,7 @@ import {
   ExperimentDefinition,
   NavSection,
   SavedExperiment,
+  VideoLesson,
 } from './types/lab';
 import { labSounds } from './utils/soundEffects';
 
@@ -36,6 +38,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 const NAV_ITEMS: { id: NavSection; label: string }[] = [
   { id: 'home', label: 'Асосӣ' },
   { id: 'lab', label: 'Лабораторияи 3D' },
+  { id: 'video-lessons', label: 'Видео-дарсҳои 3D' },
   { id: 'experiments', label: 'Таҷрибаҳо' },
   { id: 'substances', label: 'Моддаҳо' },
   { id: 'equipment', label: 'Таҷҳизот' },
@@ -167,6 +170,40 @@ export default function App() {
     labSounds.playGlassClink();
   };
 
+  const handlePracticeLessonInLab = (lesson: VideoLesson) => {
+    const p = lesson.practiceExperimentPreset;
+    const reqEquip = Array.from(new Set(p.presetBench.map((b) => b.equipmentId)));
+    const reqSubs: { substanceId: string; amount: number; unit: 'мл' | 'г' }[] = [];
+    for (const item of p.presetBench) {
+      if (item.initialContents) {
+        for (const c of item.initialContents) {
+          reqSubs.push({ substanceId: c.substanceId, amount: c.amount, unit: c.unit });
+        }
+      }
+    }
+    const exp: ExperimentDefinition = {
+      id: `video_practice_${lesson.id}`,
+      number: lesson.number,
+      title: p.title,
+      category: p.category,
+      difficulty: 'Миёна',
+      durationMinutes: 8,
+      objective: p.objective,
+      requiredEquipment: reqEquip,
+      requiredSubstances: reqSubs,
+      steps: p.steps,
+      equation: p.equation,
+      expectedResult: p.expectedResult,
+      scientificConclusion: p.scientificConclusion,
+      animationNotes: lesson.proofSummary,
+      triggerTempC: p.triggerTempC,
+      requiresHeat: p.requiresHeat,
+      requiresMix: p.requiresMix,
+      presetBench: p.presetBench,
+    };
+    handleLaunchExperiment(exp);
+  };
+
   const handlePlaceEquipmentFromCatalog = (eq: EquipmentSpec) => {
     const newId = `cat_item_${Date.now()}`;
     const offset = (benchItems.length % 4) * 1.1 - 1.2;
@@ -277,7 +314,7 @@ export default function App() {
           </button>
 
           {/* Desktop Navigation Links */}
-          <nav className="hidden xl:flex items-center gap-5 text-xs font-medium text-slate-300">
+          <nav className="hidden xl:flex items-center gap-4 text-xs font-medium text-slate-300">
             {NAV_ITEMS.filter((n) => n.id !== 'lab').map((item) => (
               <button
                 key={item.id}
@@ -352,6 +389,12 @@ export default function App() {
             onClearActiveExperiment={() => setActiveExperiment(null)}
             settings={settings}
             onSaveExperiment={handleSaveExperiment}
+          />
+        )}
+        {section === 'video-lessons' && (
+          <VideoLessonsPage
+            settings={settings}
+            onPracticeLessonInLab={handlePracticeLessonInLab}
           />
         )}
         {section === 'experiments' && (

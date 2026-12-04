@@ -1,6 +1,7 @@
 export type NavSection =
   | 'home'
   | 'lab'
+  | 'video-lessons'
   | 'experiments'
   | 'substances'
   | 'equipment'
@@ -110,9 +111,10 @@ export interface ReactionVisualEffect {
   vaporColor?: string;
   hasFlame: boolean;
   flameColor?: string;
+  flameInnerColor?: string;
   distillateCollected?: boolean;
   distillateColor?: string;
-  emittedGas?: 'acetylene' | 'ethylene' | 'methane' | 'hydrogen' | 'co2' | 'hbr' | 'vapor' | null;
+  emittedGas?: 'acetylene' | 'ethylene' | 'methane' | 'ethane' | 'hydrogen' | 'co2' | 'hbr' | 'vapor' | null;
   gasFlammable?: boolean;
   gasColor?: string;
 }
@@ -243,3 +245,93 @@ export interface AppSettings {
   soundEnabled: boolean;
   showLabels3D: boolean;
 }
+
+export type VideoLessonCategory = 'Карбогидрогенҳо' | 'Гурӯҳҳои функсионалӣ';
+
+export interface VideoStageVesselState {
+  equipmentId: EquipmentId;
+  label: string;
+  position: [number, number, number];
+  scale?: number;
+  fillRatio: number;
+  temperatureC: number;
+  isHeating?: boolean;
+  isIgnited?: boolean;
+  isMixed?: boolean;
+  visual: ReactionVisualEffect;
+}
+
+export interface VideoPourCue {
+  targetVesselIndex: number; // 0 = primary vessel, 1 = proof/halogenation vessel
+  reagentLabel: string;
+  color: string;
+  isSolid: boolean;
+  startSec: number;
+  endSec: number;
+}
+
+export interface VideoMatchstickCue {
+  targetPos: [number, number, number];
+  startSec: number;
+  endSec: number;
+}
+
+export interface VideoLessonChapter {
+  id: number;
+  startSec: number;
+  endSec: number;
+  title: string;
+  teacherSpeech: string;
+  equation: string;
+  proofBadge?: string;
+  cameraPos: [number, number, number];
+  cameraTarget: [number, number, number];
+  primaryVessel: VideoStageVesselState;
+  secondaryVessel?: VideoStageVesselState;
+  hasBurnerUnderPrimary?: boolean;
+  burnerOn?: boolean;
+  hasGasTubeOnPrimary?: boolean;
+  gasTubeIgnited?: boolean;
+  gasTubeEmittedGas?: ReactionVisualEffect['emittedGas'];
+  gasTubeFlammable?: boolean;
+  gasTubeFlameColor?: string;
+  gasTubeFlameInnerColor?: string;
+  gasTubeSmokeColor?: string;
+  hasUvLamp?: boolean;
+  uvLampOn?: boolean;
+  pourCue?: VideoPourCue;
+  matchstickCue?: VideoMatchstickCue;
+  soundCue?: 'glass' | 'pour' | 'solid' | 'flame' | 'whoosh' | 'bubble' | 'success';
+}
+
+export interface VideoLesson {
+  id: string;
+  number: number;
+  category: VideoLessonCategory;
+  classTitle: string;
+  functionalGroup: string;
+  generalFormula: string;
+  firstMemberName: string;
+  firstMemberFormula: string;
+  firstHalogenName: string;
+  firstHalogenFormula: string;
+  firstHalogenEquation: string;
+  synthesisEquation: string;
+  proofSummary: string;
+  durationSec: number;
+  chapters: VideoLessonChapter[];
+  practiceExperimentPreset: {
+    title: string;
+    category: ExperimentCategory;
+    objective: string;
+    equation: string;
+    expectedResult: string;
+    scientificConclusion: string;
+    triggerTempC: number;
+    requiresHeat: boolean;
+    requiresMix: boolean;
+    steps: ExperimentStep[];
+    presetBench: ExperimentPresetItem[];
+  };
+}
+

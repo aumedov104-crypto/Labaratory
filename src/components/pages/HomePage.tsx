@@ -7,10 +7,12 @@ import {
   Microscope,
   Play,
   ShieldCheck,
+  Video,
 } from 'lucide-react';
 import { EQUIPMENT_CATALOG } from '../../data/equipment';
 import { EXPERIMENTS_CATALOG } from '../../data/experiments';
 import { SUBSTANCES_CATALOG } from '../../data/substances';
+import { VIDEO_LESSONS } from '../../data/videoLessons';
 import { ExperimentDefinition, NavSection } from '../../types/lab';
 
 interface HomePageProps {
@@ -47,6 +49,13 @@ export function HomePage({ onNavigate, onLaunchExperiment }: HomePageProps) {
             >
               <Play className="h-4 w-4 shrink-0" />
               Ворид шудан ба лабораторияи 3D
+            </button>
+            <button
+              onClick={() => onNavigate('video-lessons')}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-950/40 px-4 py-3 text-sm font-semibold text-cyan-200 transition-colors hover:bg-cyan-900/50 sm:w-auto sm:px-5"
+            >
+              <Video className="h-4 w-4 shrink-0 text-cyan-400" />
+              Видео-дарсҳои 3D ({VIDEO_LESSONS.length})
             </button>
             <button
               onClick={() => onNavigate('experiments')}

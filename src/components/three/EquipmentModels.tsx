@@ -1,99 +1,71 @@
 import { useFrame } from '@react-three/fiber';
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { BenchAdditionEffect, EquipmentId, ReactionVisualEffect } from '../../types/lab';
+import { getLabGeometryPack } from './labGeometries';
+import {
+  createBalanceLcdTexture,
+  createGraduationTexture,
+  createThermometerScaleTexture,
+  createWaterBathDisplayTexture,
+  getLabMaterialPack,
+} from './labMaterials';
 import {
   AnimatedFlame,
   AnimatedSolutionMaterial,
   PouringStreamEffect,
+  PrecipitateBedLayer,
   RisingBubbles,
   RisingVapor,
   SaltCrystalsLayer,
   SolidChunksLayer,
 } from './ReactionEffects';
+import { SloshingLiquidColumn, SloshingLiquidSphere } from './SloshingFluid';
 
-// Shared materials helper
-function useGlassMaterial(isSoftwareGl: boolean) {
-  return useMemo(() => {
-    if (isSoftwareGl) {
-      return new THREE.MeshStandardMaterial({
-        color: '#dbeafe',
-        roughness: 0.1,
-        metalness: 0.1,
-        transparent: true,
-        opacity: 0.34,
-        depthWrite: false,
-      });
-    }
-    return new THREE.MeshPhysicalMaterial({
-      color: '#e0f2fe',
-      roughness: 0.08,
-      metalness: 0.0,
-      transmission: 0.78,
-      transparent: true,
-      opacity: 0.48,
-      ior: 1.47,
-      thickness: 0.25,
-      depthWrite: false,
-    });
-  }, [isSoftwareGl]);
+let sharedGradTex250: THREE.CanvasTexture | null = null;
+let sharedThermTex: THREE.CanvasTexture | null = null;
+
+function getSharedGradTex() {
+  if (!sharedGradTex250) sharedGradTex250 = createGraduationTexture(250);
+  return sharedGradTex250;
 }
 
-function useGraduationTexture(maxValue = 250) {
-  return useMemo(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 128;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.clearRect(0, 0, 128, 256);
-      ctx.strokeStyle = 'rgba(241, 245, 249, 0.85)';
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
-      ctx.font = 'bold 16px monospace';
-      for (let i = 1; i <= 5; i++) {
-        const y = 230 - i * 38;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(22, y);
-        ctx.lineTo(58, y);
-        ctx.stroke();
-        ctx.fillText(`${Math.round((maxValue / 5) * i)}`, 64, y + 6);
-        if (i < 5) {
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(28, y - 19);
-          ctx.lineTo(46, y - 19);
-          ctx.stroke();
-        }
-      }
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }, [maxValue]);
+function getSharedThermTex() {
+  if (!sharedThermTex) sharedThermTex = createThermometerScaleTexture();
+  return sharedThermTex;
 }
 
-function useBalanceLcdTexture(massGrams: number) {
-  return useMemo(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#062c22';
-      ctx.fillRect(0, 0, 256, 96);
-      ctx.strokeStyle = '#10b981';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(4, 4, 248, 88);
-      ctx.fillStyle = '#34d399';
-      ctx.font = 'bold 42px monospace';
-      ctx.textAlign = 'right';
-      ctx.fillText(`${massGrams.toFixed(2)} g`, 234, 62);
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }, [massGrams]);
+/**
+ * Machined Bosshead & T-bar Thumbscrew sub-assembly for realistic lab stands.
+ */
+function BossheadClamp({
+  position,
+  castIron,
+  stainless,
+}: {
+  position: [number, number, number];
+  castIron: THREE.Material;
+  stainless: THREE.Material;
+}) {
+  return (
+    <group position={position}>
+      <mesh material={castIron} castShadow>
+        <boxGeometry args={[0.1, 0.075, 0.072]} />
+      </mesh>
+      <mesh position={[-0.068, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={stainless}>
+        <cylinderGeometry args={[0.008, 0.008, 0.045, 10]} />
+      </mesh>
+      <mesh position={[-0.09, 0, 0]} material={stainless}>
+        <cylinderGeometry args={[0.007, 0.007, 0.065, 10]} />
+      </mesh>
+      <mesh position={[0, 0, 0.05]} rotation={[Math.PI / 2, 0, 0]} material={stainless}>
+        <cylinderGeometry args={[0.008, 0.008, 0.04, 10]} />
+      </mesh>
+      <mesh position={[0, 0, 0.07]} rotation={[0, 0, Math.PI / 2]} material={stainless}>
+        <cylinderGeometry args={[0.007, 0.007, 0.06, 10]} />
+      </mesh>
+    </group>
+  );
 }
 
 export interface EquipmentModelProps {
@@ -125,50 +97,34 @@ export function EquipmentModel3D({
   lastAdded,
   isSoftwareGl = false,
 }: EquipmentModelProps) {
-  const glassMat = useGlassMaterial(isSoftwareGl);
-  const gradTex = useGraduationTexture(250);
-  const lcdTex = useBalanceLcdTexture(totalMassG);
+  const mats = useMemo(() => getLabMaterialPack(isSoftwareGl), [isSoftwareGl]);
+  const geos = useMemo(() => getLabGeometryPack(), []);
+  const gradTex = getSharedGradTex();
+  const thermTex = getSharedThermTex();
 
-  const metalMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.85, roughness: 0.25 }),
-    [],
+  // Dynamic LCD texture for Analytical Balance
+  const roundedMass = Math.round(totalMassG * 100) / 100;
+  const lcdTex = useMemo(
+    () => (equipmentId === 'electronic_balance' ? createBalanceLcdTexture(roundedMass) : null),
+    [equipmentId, roundedMass],
   );
-  const darkMetalMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.65, roughness: 0.45 }),
-    [],
+  useEffect(() => {
+    return () => {
+      lcdTex?.dispose();
+    };
+  }, [lcdTex]);
+
+  // Dynamic PID display texture for Water Bath
+  const roundedTemp = Math.round(temperatureC);
+  const waterBathTex = useMemo(
+    () => (equipmentId === 'water_bath' ? createWaterBathDisplayTexture(roundedTemp, isHeating) : null),
+    [equipmentId, roundedTemp, isHeating],
   );
-  const brassMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#d97706', metalness: 0.82, roughness: 0.28 }),
-    [],
-  );
-  const ceramicMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#f1f5f9', metalness: 0.05, roughness: 0.38 }),
-    [],
-  );
-  const rubberMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.05, roughness: 0.9 }),
-    [],
-  );
-  const woodMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#d97706', metalness: 0.02, roughness: 0.78 }),
-    [],
-  );
-  const phosphorusMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#b91c1c', metalness: 0.05, roughness: 0.5 }),
-    [],
-  );
-  const silverMirrorMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#e2e8f0',
-        metalness: 0.96,
-        roughness: 0.1,
-        transparent: true,
-        opacity: 0.76,
-        side: THREE.DoubleSide,
-      }),
-    [],
-  );
+  useEffect(() => {
+    return () => {
+      waterBathTex?.dispose();
+    };
+  }, [waterBathTex]);
 
   // Subtle mixing shake / pestle grind / dripping animations
   const animGroupRef = useRef<THREE.Group>(null);
@@ -186,7 +142,7 @@ export function EquipmentModel3D({
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
     if (animGroupRef.current && isMixed) {
-      animGroupRef.current.rotation.z = Math.sin(t * 7) * 0.03;
+      animGroupRef.current.rotation.z = Math.sin(t * 7) * 0.025;
     } else if (animGroupRef.current) {
       animGroupRef.current.rotation.z = THREE.MathUtils.lerp(
         animGroupRef.current.rotation.z,
@@ -195,8 +151,8 @@ export function EquipmentModel3D({
       );
     }
     if (pestleRef.current && isMixed) {
-      pestleRef.current.position.x = Math.cos(t * 5) * 0.06;
-      pestleRef.current.position.z = Math.sin(t * 5) * 0.06;
+      pestleRef.current.position.x = Math.cos(t * 5) * 0.055;
+      pestleRef.current.position.z = Math.sin(t * 5) * 0.055;
     }
     if (dropRef.current) {
       const p = (t * 0.9) % 1;
@@ -222,189 +178,146 @@ export function EquipmentModel3D({
 
   const clampedFill = Math.max(0.08, Math.min(0.88, fillRatio));
 
-  // Lathe geometries cached per shape
-  const erlenmeyerGeo = useMemo(() => {
-    const pts = [
-      new THREE.Vector2(0.0, 0.0),
-      new THREE.Vector2(0.38, 0.0),
-      new THREE.Vector2(0.41, 0.06),
-      new THREE.Vector2(0.14, 0.68),
-      new THREE.Vector2(0.14, 0.95),
-      new THREE.Vector2(0.17, 0.98),
-    ];
-    return new THREE.LatheGeometry(pts, 28);
-  }, []);
-
-  const volumetricGeo = useMemo(() => {
-    const pts = [
-      new THREE.Vector2(0.0, 0.0),
-      new THREE.Vector2(0.28, 0.0),
-      new THREE.Vector2(0.36, 0.22),
-      new THREE.Vector2(0.28, 0.42),
-      new THREE.Vector2(0.075, 0.54),
-      new THREE.Vector2(0.075, 1.08),
-      new THREE.Vector2(0.1, 1.11),
-    ];
-    return new THREE.LatheGeometry(pts, 28);
-  }, []);
-
-  const funnelGeo = useMemo(() => {
-    const pts = [
-      new THREE.Vector2(0.035, 0.0),
-      new THREE.Vector2(0.045, 0.42),
-      new THREE.Vector2(0.34, 0.85),
-      new THREE.Vector2(0.36, 0.88),
-    ];
-    return new THREE.LatheGeometry(pts, 24);
-  }, []);
-
-  const mortarGeo = useMemo(() => {
-    const pts = [
-      new THREE.Vector2(0.0, 0.0),
-      new THREE.Vector2(0.22, 0.0),
-      new THREE.Vector2(0.36, 0.14),
-      new THREE.Vector2(0.42, 0.36),
-      new THREE.Vector2(0.35, 0.36),
-      new THREE.Vector2(0.27, 0.14),
-      new THREE.Vector2(0.0, 0.08),
-    ];
-    return new THREE.LatheGeometry(pts, 28);
-  }, []);
-
-  const sepFunnelGeo = useMemo(() => {
-    const pts = [
-      new THREE.Vector2(0.02, 0.0),
-      new THREE.Vector2(0.028, 0.22),
-      new THREE.Vector2(0.055, 0.32),
-      new THREE.Vector2(0.24, 0.56),
-      new THREE.Vector2(0.22, 0.78),
-      new THREE.Vector2(0.075, 0.95),
-      new THREE.Vector2(0.075, 1.06),
-      new THREE.Vector2(0.095, 1.09),
-    ];
-    return new THREE.LatheGeometry(pts, 26);
-  }, []);
-
-  const gasTubeDockedGeo = useMemo(() => {
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, -0.02, 0),
-      new THREE.Vector3(0, 0.17, 0),
-      new THREE.Vector3(0.18, 0.28, 0),
-      new THREE.Vector3(0.44, 0.24, 0),
-      new THREE.Vector3(0.58, 0.18, 0),
-    ]);
-    return new THREE.TubeGeometry(curve, 24, 0.024, 12, false);
-  }, []);
-
-  const gasTubeStandGeo = useMemo(() => {
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.08, 0.54, 0),
-      new THREE.Vector3(-0.08, 0.78, 0),
-      new THREE.Vector3(0.14, 0.88, 0),
-      new THREE.Vector3(0.4, 0.8, 0),
-      new THREE.Vector3(0.52, 0.72, 0),
-    ]);
-    return new THREE.TubeGeometry(curve, 24, 0.024, 12, false);
-  }, []);
-
   switch (equipmentId) {
-    // 1. ПРОБИРКА (Test Tube + Optional Stand Holder)
-    case 'test_tube':
+    // 1. ПРОБИРКА (Test Tube in 3-slot Wooden/Stainless Rack or Retort Clamp)
+    case 'test_tube': {
+      const liqHeight = clampedFill * 0.65;
+      const liqTopY = 0.23 + liqHeight;
       return (
         <group ref={animGroupRef}>
           {!isDocked && (
-            <>
-              {/* Wooden/Dark base stand */}
-              <mesh position={[0, 0.03, 0]} material={darkMetalMat} castShadow receiveShadow>
-                <cylinderGeometry args={[0.24, 0.27, 0.06, 20]} />
-              </mesh>
-              <mesh position={[-0.16, 0.42, 0]} material={metalMat} castShadow>
-                <cylinderGeometry args={[0.02, 0.02, 0.82, 10]} />
-              </mesh>
-              <mesh position={[-0.08, 0.74, 0]} rotation={[0, 0, Math.PI / 2]} material={metalMat}>
-                <cylinderGeometry args={[0.02, 0.02, 0.18, 10]} />
-              </mesh>
-              <mesh position={[0, 0.74, 0]} rotation={[Math.PI / 2, 0, 0]} material={darkMetalMat}>
-                <torusGeometry args={[0.125, 0.018, 8, 20]} />
-              </mesh>
-            </>
-          )}
-
-          {isDocked && dockedToType === 'retort_stand' && (
-            <mesh position={[0, 0.64, 0]} rotation={[Math.PI / 2, 0, 0]} material={rubberMat}>
-              <torusGeometry args={[0.122, 0.016, 8, 20]} />
-            </mesh>
-          )}
-
-          {/* Liquid interior */}
-          {hasFluidVisual && (
             <group>
-              <mesh position={[0, 0.24, 0]}>
-                <sphereGeometry args={[0.103, 16, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
-                <AnimatedSolutionMaterial
-                  color={visual.solutionColor}
-                  opacity={Math.max(0.42, visual.solutionOpacity)}
-                />
+              {/* Natural Birch Base Plate with 4 tiny rubber feet */}
+              <mesh position={[0, 0.025, 0]} material={mats.wood} castShadow receiveShadow>
+                <boxGeometry args={[0.56, 0.04, 0.22]} />
               </mesh>
-              <mesh position={[0, 0.24 + (clampedFill * 0.65) / 2, 0]}>
-                <cylinderGeometry args={[0.103, 0.103, clampedFill * 0.65, 18]} />
-                <AnimatedSolutionMaterial
-                  color={visual.solutionColor}
-                  opacity={Math.max(0.42, visual.solutionOpacity)}
-                />
+              {[
+                [-0.24, 0.004, -0.08],
+                [0.24, 0.004, -0.08],
+                [-0.24, 0.004, 0.08],
+                [0.24, 0.004, 0.08],
+              ].map(([fx, fy, fz], idx) => (
+                <mesh key={idx} position={[fx, fy, fz]} material={mats.rubber}>
+                  <cylinderGeometry args={[0.018, 0.018, 0.008, 12]} />
+                </mesh>
+              ))}
+              {/* Twin Stainless Support Pillars */}
+              <mesh position={[-0.23, 0.28, 0]} material={mats.stainless} castShadow>
+                <cylinderGeometry args={[0.014, 0.014, 0.52, 12]} />
+              </mesh>
+              <mesh position={[0.23, 0.28, 0]} material={mats.stainless} castShadow>
+                <cylinderGeometry args={[0.014, 0.014, 0.52, 12]} />
+              </mesh>
+              {/* Brass Cap Nuts on top of pillars */}
+              <mesh position={[-0.23, 0.545, 0]} material={mats.brass}>
+                <cylinderGeometry args={[0.019, 0.019, 0.02, 12]} />
+              </mesh>
+              <mesh position={[0.23, 0.545, 0]} material={mats.brass}>
+                <cylinderGeometry args={[0.019, 0.019, 0.02, 12]} />
+              </mesh>
+              {/* Upper Wooden Collar Deck with Center Rubber Grommet */}
+              <mesh position={[-0.16, 0.51, 0]} material={mats.wood} castShadow>
+                <boxGeometry args={[0.12, 0.032, 0.2]} />
+              </mesh>
+              <mesh position={[0.16, 0.51, 0]} material={mats.wood} castShadow>
+                <boxGeometry args={[0.12, 0.032, 0.2]} />
+              </mesh>
+              <mesh position={[0, 0.51, 0.085]} material={mats.wood} castShadow>
+                <boxGeometry args={[0.22, 0.032, 0.03]} />
+              </mesh>
+              <mesh position={[0, 0.51, -0.085]} material={mats.wood} castShadow>
+                <boxGeometry args={[0.22, 0.032, 0.03]} />
+              </mesh>
+              <mesh position={[0, 0.51, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.rubber}>
+                <torusGeometry args={[0.118, 0.014, 10, 24]} />
+              </mesh>
+              <mesh position={[0, 0.052, 0]} material={mats.rubber}>
+                <cylinderGeometry args={[0.095, 0.095, 0.014, 18]} />
               </mesh>
             </group>
           )}
 
-          {/* Precipitate, solid chunks, salt crystals & silver mirror */}
-          {hasContents && visual.hasPrecipitate && (
-            <mesh position={[0, 0.21, 0]}>
-              <sphereGeometry args={[0.096, 14, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
-              <meshStandardMaterial color={visual.precipitateColor || '#c2410c'} roughness={0.85} />
+          {isDocked && dockedToType === 'retort_stand' && (
+            <mesh position={[0, 0.64, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.rubber}>
+              <torusGeometry args={[0.12, 0.016, 10, 24]} />
             </mesh>
+          )}
+
+          {/* Realistic Sloshing Optical Fluid + Meniscus */}
+          {hasFluidVisual && (
+            <SloshingLiquidColumn
+              baseY={0.23}
+              height={liqHeight}
+              bottomRadius={0.101}
+              topRadius={0.101}
+              color={visual.solutionColor}
+              opacity={Math.max(0.32, visual.solutionOpacity)}
+              isMixed={isMixed}
+              isBoiling={visual.hasBubbles}
+              bubbleIntensity={visual.bubbleIntensity || 0.5}
+              lastAddedTimestamp={lastAdded?.timestamp}
+              hasRoundBottom
+              maxTilt={0.18}
+              isSoftwareGl={isSoftwareGl}
+            />
+          )}
+
+          {hasContents && visual.hasPrecipitate && (
+            <group>
+              <mesh position={[0, 0.21, 0]}>
+                <sphereGeometry args={[0.097, 18, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
+                <meshStandardMaterial
+                  color={visual.precipitateColor || '#c2410c'}
+                  normalMap={mats.mineralNormalMap}
+                  roughnessMap={mats.mineralRoughnessMap}
+                  roughness={0.86}
+                />
+              </mesh>
+              <PrecipitateBedLayer
+                active
+                color={visual.precipitateColor || '#c2410c'}
+                radius={0.088}
+                baseY={0.205}
+                height={0.024}
+                isSoftwareGl={isSoftwareGl}
+              />
+            </group>
           )}
           <SolidChunksLayer
             active={hasContents && visual.hasSolidChunks}
             color={visual.solidColor}
             radius={0.072}
             baseY={0.145}
+            isSoftwareGl={isSoftwareGl}
           />
           <SaltCrystalsLayer
             active={hasContents && visual.hasSaltCrystals}
             color={visual.saltColor}
             radius={0.075}
             baseY={0.148}
+            isSoftwareGl={isSoftwareGl}
           />
           {visual.hasSilverMirror && (
             <group>
-              <mesh position={[0, 0.44, 0]} material={silverMirrorMat} renderOrder={3}>
-                <cylinderGeometry args={[0.108, 0.108, 0.42, 20, 1, true]} />
+              <mesh position={[0, 0.44, 0]} material={mats.silverMirror} renderOrder={3}>
+                <cylinderGeometry args={[0.109, 0.109, 0.42, 24, 1, true]} />
               </mesh>
-              <mesh position={[0, 0.23, 0]} material={silverMirrorMat} renderOrder={3}>
-                <sphereGeometry args={[0.108, 16, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
+              <mesh position={[0, 0.23, 0]} material={mats.silverMirror} renderOrder={3}>
+                <sphereGeometry args={[0.109, 18, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
               </mesh>
             </group>
           )}
 
-          {/* Pouring / Solid Drop Animation */}
           <PouringStreamEffect
             timestamp={lastAdded?.timestamp}
             color={lastAdded?.color || visual.solutionColor}
             isSolid={Boolean(lastAdded?.isSolid)}
             mouthY={1.06}
-            targetY={0.22 + clampedFill * 0.4}
+            targetY={hasFluidVisual ? liqTopY : 0.19}
           />
 
-          {/* Outer Glass Tube */}
-          <mesh position={[0, 0.64, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.115, 0.115, 0.82, 22, 1, true]} />
-          </mesh>
-          <mesh position={[0, 0.23, 0]} material={glassMat} renderOrder={4}>
-            <sphereGeometry args={[0.115, 18, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
-          </mesh>
-          <mesh position={[0, 1.05, 0]} rotation={[Math.PI / 2, 0, 0]} material={glassMat} renderOrder={5}>
-            <torusGeometry args={[0.122, 0.014, 8, 22]} />
-          </mesh>
+          {/* Seamless Spline Borosilicate Test Tube */}
+          <mesh geometry={geos.testTubeGlass} material={mats.glass} renderOrder={4} castShadow />
 
           <RisingBubbles
             active={visual.hasBubbles}
@@ -414,47 +327,78 @@ export function EquipmentModel3D({
             baseY={0.22}
             height={clampedFill * 0.58}
           />
-          <RisingVapor active={visual.hasVapor} color={visual.vaporColor} originY={1.08} spread={0.08} />
-          <AnimatedFlame active={visual.hasFlame} position={[0, 1.02, 0]} scale={0.75} primaryColor={visual.flameColor} />
+          <RisingVapor
+            active={visual.hasVapor && Boolean(visual.emittedGas || visual.hasBubbles)}
+            color={visual.gasColor || visual.vaporColor}
+            originY={hasFluidVisual ? Math.min(0.95, liqTopY + 0.04) : 0.28}
+            spread={0.045}
+            density={0.38}
+          />
+          <RisingVapor
+            active={visual.hasVapor}
+            color={visual.gasColor || visual.vaporColor}
+            originY={1.08}
+            spread={0.08}
+            density={0.5}
+          />
+          <AnimatedFlame
+            active={visual.hasFlame}
+            position={[0, 1.02, 0]}
+            scale={0.75}
+            primaryColor={visual.flameColor}
+            innerColor={visual.flameInnerColor}
+          />
         </group>
       );
+    }
 
-    // 2. КОЛБАИ ЭРЛЕНМЕЙЕР
-    case 'erlenmeyer_flask':
+    // 2. КОЛБАИ ЭРЛЕНМЕЙЕР (Erlenmeyer Flask)
+    case 'erlenmeyer_flask': {
+      const liqHeight = clampedFill * 0.45;
+      const topRad = Math.max(0.142, 0.355 - clampedFill * 0.19);
       return (
         <group ref={animGroupRef}>
           {hasFluidVisual && (
-            <mesh position={[0, 0.03 + (clampedFill * 0.45) / 2, 0]}>
-              <cylinderGeometry
-                args={[0.36 - clampedFill * 0.19, 0.37, clampedFill * 0.45, 24]}
-              />
-              <AnimatedSolutionMaterial
-                color={visual.solutionColor}
-                opacity={Math.max(0.42, visual.solutionOpacity)}
-              />
-            </mesh>
+            <SloshingLiquidColumn
+              baseY={0.028}
+              height={liqHeight}
+              bottomRadius={0.36}
+              topRadius={topRad}
+              color={visual.solutionColor}
+              opacity={Math.max(0.32, visual.solutionOpacity)}
+              isMixed={isMixed}
+              isBoiling={visual.hasBubbles}
+              bubbleIntensity={visual.bubbleIntensity || 0.5}
+              lastAddedTimestamp={lastAdded?.timestamp}
+              maxTilt={0.13}
+              isSoftwareGl={isSoftwareGl}
+            />
           )}
-          {hasContents && visual.hasPrecipitate && (
-            <mesh position={[0, 0.035, 0]}>
-              <cylinderGeometry args={[0.34, 0.36, 0.04, 22]} />
-              <meshStandardMaterial color={visual.precipitateColor || '#c2410c'} roughness={0.9} />
-            </mesh>
-          )}
+          <PrecipitateBedLayer
+            active={hasContents && visual.hasPrecipitate}
+            color={visual.precipitateColor || '#c2410c'}
+            radius={0.32}
+            baseY={0.026}
+            height={0.036}
+            isSoftwareGl={isSoftwareGl}
+          />
           <SolidChunksLayer
             active={hasContents && visual.hasSolidChunks}
             color={visual.solidColor}
             radius={0.24}
             baseY={0.025}
+            isSoftwareGl={isSoftwareGl}
           />
           <SaltCrystalsLayer
             active={hasContents && visual.hasSaltCrystals}
             color={visual.saltColor}
             radius={0.25}
             baseY={0.028}
+            isSoftwareGl={isSoftwareGl}
           />
           {visual.hasSilverMirror && (
-            <mesh position={[0, 0.24, 0]} material={silverMirrorMat} renderOrder={3}>
-              <cylinderGeometry args={[0.26, 0.38, 0.36, 22, 1, true]} />
+            <mesh position={[0, 0.24, 0]} material={mats.silverMirror} renderOrder={3}>
+              <cylinderGeometry args={[0.258, 0.378, 0.36, 28, 1, true]} />
             </mesh>
           )}
           <PouringStreamEffect
@@ -462,69 +406,113 @@ export function EquipmentModel3D({
             color={lastAdded?.color || visual.solutionColor}
             isSolid={Boolean(lastAdded?.isSolid)}
             mouthY={0.99}
-            targetY={0.08 + clampedFill * 0.32}
+            targetY={hasFluidVisual ? 0.03 + liqHeight : 0.05}
           />
 
-          <mesh geometry={erlenmeyerGeo} material={glassMat} renderOrder={4} castShadow />
-          {/* Graduation band */}
-          <mesh position={[0, 0.34, 0]} renderOrder={5}>
-            <cylinderGeometry args={[0.27, 0.35, 0.32, 22, 1, true]} />
+          <mesh geometry={geos.erlenmeyerGlass} material={mats.glass} renderOrder={4} castShadow />
+          {/* Frosted 24/40 neck lip collar + graduation band */}
+          <mesh position={[0, 0.91, 0]} material={mats.frostedGlass} renderOrder={5}>
+            <cylinderGeometry args={[0.143, 0.141, 0.075, 28, 1, true]} />
+          </mesh>
+          <mesh position={[0, 0.35, 0]} renderOrder={5}>
+            <cylinderGeometry args={[0.265, 0.348, 0.32, 28, 1, true, -0.75, 1.5]} />
             <meshBasicMaterial map={gradTex} transparent side={THREE.DoubleSide} depthWrite={false} />
           </mesh>
+
           <RisingBubbles
             active={visual.hasBubbles}
             color={visual.bubbleColor}
             intensity={visual.bubbleIntensity}
             radius={0.2}
-            baseY={0.08}
+            baseY={0.06}
             height={clampedFill * 0.38}
           />
-          <RisingVapor active={visual.hasVapor} color={visual.vaporColor} originY={0.98} spread={0.1} />
-          <AnimatedFlame active={visual.hasFlame} position={[0, 0.96, 0]} scale={0.85} primaryColor={visual.flameColor} />
+          <RisingVapor
+            active={visual.hasVapor && Boolean(visual.emittedGas || visual.hasBubbles)}
+            color={visual.gasColor || visual.vaporColor}
+            originY={hasFluidVisual ? 0.06 + liqHeight : 0.14}
+            spread={0.075}
+            density={0.4}
+          />
+          <RisingVapor
+            active={visual.hasVapor}
+            color={visual.gasColor || visual.vaporColor}
+            originY={0.98}
+            spread={0.1}
+            density={0.54}
+          />
+          <AnimatedFlame
+            active={visual.hasFlame}
+            position={[0, 0.96, 0]}
+            scale={0.85}
+            primaryColor={visual.flameColor}
+            innerColor={visual.flameInnerColor}
+          />
         </group>
       );
+    }
 
-    // 3. КОЛБАИ ГИРДТАҲ (Round Bottom Flask with cork ring base when undocked)
-    case 'round_bottom_flask':
+    // 3. КОЛБАИ ГИРДТАҲ (Seamless Round Bottom Flask + Natural Cork Stand Ring)
+    case 'round_bottom_flask': {
       return (
         <group ref={animGroupRef}>
           {!isDocked && (
-            <mesh position={[0, 0.04, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.2, 0.04, 12, 24]} />
-              <meshStandardMaterial color="#92400e" roughness={0.85} />
+            <mesh position={[0, 0.045, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.cork} castShadow receiveShadow>
+              <torusGeometry args={[0.195, 0.044, 16, 36]} />
             </mesh>
           )}
           {hasFluidVisual && (
-            <mesh position={[0, 0.34, 0]}>
-              <sphereGeometry args={[0.315, 22, 18, 0, Math.PI * 2, Math.PI * (1 - clampedFill * 0.72), Math.PI * clampedFill * 0.72]} />
-              <AnimatedSolutionMaterial
-                color={visual.solutionColor}
-                opacity={Math.max(0.42, visual.solutionOpacity)}
-                side={THREE.DoubleSide}
-              />
-            </mesh>
+            <SloshingLiquidSphere
+              centerY={0.34}
+              radius={0.312}
+              fillRatio={clampedFill}
+              color={visual.solutionColor}
+              opacity={Math.max(0.32, visual.solutionOpacity)}
+              isMixed={isMixed}
+              isBoiling={visual.hasBubbles}
+              bubbleIntensity={visual.bubbleIntensity || 0.5}
+              lastAddedTimestamp={lastAdded?.timestamp}
+              isSoftwareGl={isSoftwareGl}
+            />
           )}
           {hasContents && visual.hasPrecipitate && (
-            <mesh position={[0, 0.12, 0]}>
-              <sphereGeometry args={[0.21, 16, 10, 0, Math.PI * 2, Math.PI * 0.7, Math.PI * 0.3]} />
-              <meshStandardMaterial color={visual.precipitateColor || '#b45309'} roughness={0.85} />
-            </mesh>
+            <group>
+              <mesh position={[0, 0.12, 0]}>
+                <sphereGeometry args={[0.205, 20, 12, 0, Math.PI * 2, Math.PI * 0.7, Math.PI * 0.3]} />
+                <meshStandardMaterial
+                  color={visual.precipitateColor || '#b45309'}
+                  normalMap={mats.mineralNormalMap}
+                  roughnessMap={mats.mineralRoughnessMap}
+                  roughness={0.86}
+                />
+              </mesh>
+              <PrecipitateBedLayer
+                active
+                color={visual.precipitateColor || '#b45309'}
+                radius={0.165}
+                baseY={0.045}
+                height={0.025}
+                isSoftwareGl={isSoftwareGl}
+              />
+            </group>
           )}
           <SolidChunksLayer
             active={hasContents && visual.hasSolidChunks}
             color={visual.solidColor}
             radius={0.17}
             baseY={0.04}
+            isSoftwareGl={isSoftwareGl}
           />
           <SaltCrystalsLayer
             active={hasContents && visual.hasSaltCrystals}
             color={visual.saltColor}
             radius={0.18}
             baseY={0.045}
+            isSoftwareGl={isSoftwareGl}
           />
           {visual.hasSilverMirror && (
-            <mesh position={[0, 0.34, 0]} material={silverMirrorMat} renderOrder={3}>
-              <sphereGeometry args={[0.325, 22, 16]} />
+            <mesh position={[0, 0.34, 0]} material={mats.silverMirror} renderOrder={3}>
+              <sphereGeometry args={[0.326, 26, 20]} />
             </mesh>
           )}
           <PouringStreamEffect
@@ -535,15 +523,13 @@ export function EquipmentModel3D({
             targetY={0.12 + clampedFill * 0.32}
           />
 
-          <mesh position={[0, 0.34, 0]} material={glassMat} renderOrder={4} castShadow>
-            <sphereGeometry args={[0.34, 28, 22]} />
+          {/* Single Seamless Spline Round-Bottom Flask */}
+          <mesh geometry={geos.roundFlaskGlass} material={mats.glass} renderOrder={4} castShadow />
+          {/* Frosted Ground-Glass 24/40 Joint Collar */}
+          <mesh position={[0, 0.89, 0]} material={mats.frostedGlass} renderOrder={5}>
+            <cylinderGeometry args={[0.109, 0.109, 0.085, 28, 1, true]} />
           </mesh>
-          <mesh position={[0, 0.78, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.105, 0.105, 0.36, 20, 1, true]} />
-          </mesh>
-          <mesh position={[0, 0.96, 0]} rotation={[Math.PI / 2, 0, 0]} material={glassMat} renderOrder={5}>
-            <torusGeometry args={[0.115, 0.018, 10, 22]} />
-          </mesh>
+
           <RisingBubbles
             active={visual.hasBubbles}
             color={visual.bubbleColor}
@@ -552,35 +538,62 @@ export function EquipmentModel3D({
             baseY={0.1}
             height={0.38}
           />
-          <RisingVapor active={visual.hasVapor} color={visual.vaporColor} originY={0.98} spread={0.09} />
-          <AnimatedFlame active={visual.hasFlame} position={[0, 0.95, 0]} scale={0.8} primaryColor={visual.flameColor} />
+          <RisingVapor
+            active={visual.hasVapor && Boolean(visual.emittedGas || visual.hasBubbles)}
+            color={visual.gasColor || visual.vaporColor}
+            originY={hasFluidVisual ? 0.44 : 0.22}
+            spread={0.065}
+            density={0.38}
+          />
+          <RisingVapor
+            active={visual.hasVapor}
+            color={visual.gasColor || visual.vaporColor}
+            originY={0.98}
+            spread={0.09}
+            density={0.54}
+          />
+          <AnimatedFlame
+            active={visual.hasFlame}
+            position={[0, 0.95, 0]}
+            scale={0.8}
+            primaryColor={visual.flameColor}
+            innerColor={visual.flameInnerColor}
+          />
         </group>
       );
+    }
 
     // 4. КОЛБАИ ЧЕНАКӢ (Volumetric Flask)
     case 'volumetric_flask':
       return (
         <group ref={animGroupRef}>
           {hasFluidVisual && (
-            <mesh position={[0, 0.24, 0]}>
-              <sphereGeometry args={[0.29, 20, 16]} />
-              <AnimatedSolutionMaterial
-                color={visual.solutionColor}
-                opacity={Math.max(0.42, visual.solutionOpacity)}
-              />
-            </mesh>
+            <SloshingLiquidSphere
+              centerY={0.22}
+              radius={0.292}
+              fillRatio={Math.max(0.45, Math.min(0.84, 0.4 + clampedFill * 0.45))}
+              color={visual.solutionColor}
+              opacity={Math.max(0.32, visual.solutionOpacity)}
+              isMixed={isMixed}
+              isBoiling={visual.hasBubbles}
+              bubbleIntensity={visual.bubbleIntensity || 0.5}
+              lastAddedTimestamp={lastAdded?.timestamp}
+              isSoftwareGl={isSoftwareGl}
+            />
           )}
           <SolidChunksLayer
             active={hasContents && visual.hasSolidChunks}
             color={visual.solidColor}
             radius={0.17}
             baseY={0.03}
+            isSoftwareGl={isSoftwareGl}
           />
           <SaltCrystalsLayer
             active={hasContents && visual.hasSaltCrystals}
             color={visual.saltColor}
             radius={0.18}
             baseY={0.035}
+            isSoftwareGl={isSoftwareGl}
           />
           <PouringStreamEffect
             timestamp={lastAdded?.timestamp}
@@ -589,56 +602,87 @@ export function EquipmentModel3D({
             mouthY={1.12}
             targetY={0.18 + clampedFill * 0.24}
           />
-          <mesh geometry={volumetricGeo} material={glassMat} renderOrder={4} castShadow />
-          {/* Calibration mark line */}
-          <mesh position={[0, 0.85, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.078, 0.006, 8, 22]} />
-            <meshBasicMaterial color="#38bdf8" />
+          <mesh geometry={geos.volumetricGlass} material={mats.glass} renderOrder={4} castShadow />
+          {/* Frosted 19/26 collar + white/blue calibration meniscus line */}
+          <mesh position={[0, 1.04, 0]} material={mats.frostedGlass} renderOrder={5}>
+            <cylinderGeometry args={[0.077, 0.077, 0.075, 24, 1, true]} />
           </mesh>
-          {/* Stopper */}
-          <mesh position={[0, 1.15, 0]}>
-            <cylinderGeometry args={[0.07, 0.06, 0.11, 16]} />
-            <meshStandardMaterial color="#334155" roughness={0.4} />
+          <mesh position={[0, 0.85, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.076, 0.005, 8, 28]} />
+            <meshBasicMaterial color="#e0f2fe" />
+          </mesh>
+          {/* Precision Polypropylene / Glass Penny-Head Stopper */}
+          <mesh position={[0, 1.135, 0]} material={mats.ptfe} castShadow>
+            <cylinderGeometry args={[0.068, 0.056, 0.085, 20]} />
+          </mesh>
+          <mesh position={[0, 1.195, 0]} material={mats.keckBlue} castShadow>
+            <cylinderGeometry args={[0.09, 0.072, 0.036, 16]} />
           </mesh>
           <RisingBubbles active={visual.hasBubbles} color={visual.bubbleColor} radius={0.14} baseY={0.08} height={0.3} />
-          <RisingVapor active={visual.hasVapor} color={visual.vaporColor} originY={1.18} spread={0.07} />
+          <RisingVapor
+            active={visual.hasVapor && Boolean(visual.emittedGas || visual.hasBubbles)}
+            color={visual.gasColor || visual.vaporColor}
+            originY={0.22}
+            spread={0.06}
+            density={0.36}
+          />
+          <RisingVapor active={visual.hasVapor} color={visual.gasColor || visual.vaporColor} originY={1.18} spread={0.07} />
+          <AnimatedFlame
+            active={visual.hasFlame}
+            position={[0, 1.15, 0]}
+            scale={0.75}
+            primaryColor={visual.flameColor}
+            innerColor={visual.flameInnerColor}
+          />
         </group>
       );
 
-    // 5. СТАКАНИ ЛАБОРАТОРӢ (Beaker)
-    case 'beaker':
+    // 5. СТАКАНИ ЛАБОРАТОРӢ (Borosilicate Beaker)
+    case 'beaker': {
+      const liqHeight = clampedFill * 0.62;
       return (
         <group ref={animGroupRef}>
           {hasFluidVisual && (
-            <mesh position={[0, 0.03 + (clampedFill * 0.62) / 2, 0]}>
-              <cylinderGeometry args={[0.32, 0.32, clampedFill * 0.62, 26]} />
-              <AnimatedSolutionMaterial
-                color={visual.solutionColor}
-                opacity={Math.max(0.42, visual.solutionOpacity)}
-              />
-            </mesh>
+            <SloshingLiquidColumn
+              baseY={0.028}
+              height={liqHeight}
+              bottomRadius={0.315}
+              topRadius={0.315}
+              color={visual.solutionColor}
+              opacity={Math.max(0.32, visual.solutionOpacity)}
+              isMixed={isMixed}
+              isBoiling={visual.hasBubbles}
+              bubbleIntensity={visual.bubbleIntensity || 0.5}
+              lastAddedTimestamp={lastAdded?.timestamp}
+              maxTilt={0.14}
+              isSoftwareGl={isSoftwareGl}
+            />
           )}
-          {hasContents && visual.hasPrecipitate && (
-            <mesh position={[0, 0.038, 0]}>
-              <cylinderGeometry args={[0.31, 0.31, 0.045, 24]} />
-              <meshStandardMaterial color={visual.precipitateColor || '#c2410c'} roughness={0.9} />
-            </mesh>
-          )}
+          <PrecipitateBedLayer
+            active={hasContents && visual.hasPrecipitate}
+            color={visual.precipitateColor || '#c2410c'}
+            radius={0.295}
+            baseY={0.026}
+            height={0.038}
+            isSoftwareGl={isSoftwareGl}
+          />
           <SolidChunksLayer
             active={hasContents && visual.hasSolidChunks}
             color={visual.solidColor}
             radius={0.22}
             baseY={0.03}
+            isSoftwareGl={isSoftwareGl}
           />
           <SaltCrystalsLayer
             active={hasContents && visual.hasSaltCrystals}
             color={visual.saltColor}
             radius={0.23}
             baseY={0.035}
+            isSoftwareGl={isSoftwareGl}
           />
           {visual.hasSilverMirror && (
-            <mesh position={[0, 0.36, 0]} material={silverMirrorMat} renderOrder={3}>
-              <cylinderGeometry args={[0.328, 0.328, 0.6, 24, 1, true]} />
+            <mesh position={[0, 0.36, 0]} material={mats.silverMirror} renderOrder={3}>
+              <cylinderGeometry args={[0.326, 0.326, 0.6, 28, 1, true]} />
             </mesh>
           )}
           <PouringStreamEffect
@@ -646,24 +690,16 @@ export function EquipmentModel3D({
             color={lastAdded?.color || visual.solutionColor}
             isSolid={Boolean(lastAdded?.isSolid)}
             mouthY={0.78}
-            targetY={0.08 + clampedFill * 0.45}
+            targetY={hasFluidVisual ? 0.03 + liqHeight : 0.05}
           />
 
-          {/* Glass body */}
-          <mesh position={[0, 0.39, 0]} material={glassMat} renderOrder={4} castShadow>
-            <cylinderGeometry args={[0.34, 0.34, 0.76, 28, 1, true]} />
-          </mesh>
-          <mesh position={[0, 0.015, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.34, 0.34, 0.03, 28]} />
-          </mesh>
-          <mesh position={[0, 0.77, 0]} rotation={[Math.PI / 2, 0, 0]} material={glassMat} renderOrder={5}>
-            <torusGeometry args={[0.345, 0.016, 10, 28]} />
-          </mesh>
-          {/* Graduation label */}
+          <mesh geometry={geos.beakerGlass} material={mats.glass} renderOrder={4} castShadow />
+          {/* Ceramic-Enamel Pyrex Graduation Scale */}
           <mesh position={[0, 0.4, 0]} renderOrder={5}>
-            <cylinderGeometry args={[0.343, 0.343, 0.56, 24, 1, true, -0.7, 1.4]} />
+            <cylinderGeometry args={[0.343, 0.343, 0.56, 28, 1, true, -0.75, 1.5]} />
             <meshBasicMaterial map={gradTex} transparent side={THREE.DoubleSide} depthWrite={false} />
           </mesh>
+
           <RisingBubbles
             active={visual.hasBubbles}
             color={visual.bubbleColor}
@@ -672,222 +708,304 @@ export function EquipmentModel3D({
             baseY={0.05}
             height={clampedFill * 0.55}
           />
-          <RisingVapor active={visual.hasVapor} color={visual.vaporColor} originY={0.8} spread={0.18} />
-          <AnimatedFlame active={visual.hasFlame} position={[0, 0.76, 0]} scale={0.95} primaryColor={visual.flameColor} />
+          <RisingVapor
+            active={visual.hasVapor}
+            color={visual.gasColor || visual.vaporColor}
+            originY={hasFluidVisual ? Math.max(0.25, 0.04 + liqHeight) : 0.16}
+            spread={0.18}
+            density={0.5}
+          />
+          <AnimatedFlame
+            active={visual.hasFlame}
+            position={[0, 0.76, 0]}
+            scale={0.95}
+            primaryColor={visual.flameColor}
+            innerColor={visual.flameInnerColor}
+          />
         </group>
       );
+    }
 
-    // 6. ПИПЕТКА (Pipette on cradle stand)
+    // 6. ПИПЕТКА (Volumetric Bulb Pipette on Lab Cradle)
     case 'pipette':
       return (
         <group>
           {!isDocked && (
             <>
-              <mesh position={[0, 0.02, 0]} material={darkMetalMat} castShadow>
-                <boxGeometry args={[0.35, 0.04, 0.25]} />
+              <mesh geometry={geos.smallStandBase} scale={[0.8, 0.8, 0.75]} material={mats.castIron} castShadow receiveShadow />
+              <mesh position={[-0.1, 0.44, 0]} material={mats.stainless} castShadow>
+                <cylinderGeometry args={[0.014, 0.014, 0.86, 14]} />
               </mesh>
-              <mesh position={[-0.1, 0.45, 0]} material={metalMat}>
-                <cylinderGeometry args={[0.015, 0.015, 0.86, 10]} />
+              <BossheadClamp position={[-0.085, 0.82, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+              <mesh position={[-0.02, 0.82, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.stainless}>
+                <cylinderGeometry args={[0.01, 0.01, 0.14, 12]} />
               </mesh>
-              <mesh position={[-0.03, 0.82, 0]} rotation={[0, 0, Math.PI / 2]} material={metalMat}>
-                <cylinderGeometry args={[0.012, 0.012, 0.14, 10]} />
+              <mesh position={[0.05, 0.82, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.rubber}>
+                <torusGeometry args={[0.036, 0.008, 8, 18]} />
               </mesh>
             </>
           )}
-          {/* Glass pipette body */}
-          <mesh position={[0.05, 0.24, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.025, 0.008, 0.22, 16]} />
+          {/* Tapered Delivery Tip, Shaft & Volumetric Bulb */}
+          <mesh position={[0.05, 0.24, 0]} material={mats.glass} renderOrder={4}>
+            <cylinderGeometry args={[0.024, 0.007, 0.22, 20]} />
           </mesh>
-          <mesh position={[0.05, 0.55, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.032, 0.026, 0.44, 16]} />
+          <mesh position={[0.05, 0.56, 0]} material={mats.glass} renderOrder={4}>
+            <cylinderGeometry args={[0.03, 0.025, 0.44, 20]} />
           </mesh>
-          <mesh position={[0.05, 0.52, 0]} material={glassMat} renderOrder={4}>
-            <sphereGeometry args={[0.06, 16, 14]} />
+          <mesh position={[0.05, 0.52, 0]} material={mats.glass} renderOrder={4}>
+            <sphereGeometry args={[0.058, 20, 16]} />
           </mesh>
-          {/* Rubber dropper bulb */}
-          <mesh position={[0.05, 0.85, 0]}>
-            <capsuleGeometry args={[0.048, 0.08, 8, 14]} />
-            <meshStandardMaterial color="#dc2626" roughness={0.65} />
+          {/* Calibration Ring + Natural Latex Bulb */}
+          <mesh position={[0.05, 0.72, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.032, 0.004, 8, 18]} />
+            <meshBasicMaterial color="#e0f2fe" />
+          </mesh>
+          <mesh position={[0.05, 0.845, 0]} castShadow>
+            <capsuleGeometry args={[0.046, 0.075, 10, 18]} />
+            <meshStandardMaterial color="#b91c1c" roughness={0.78} metalness={0.02} />
+          </mesh>
+          <mesh position={[0.05, 0.78, 0]} material={mats.rubber}>
+            <cylinderGeometry args={[0.036, 0.034, 0.024, 16]} />
           </mesh>
           {hasFluidVisual && (
             <mesh position={[0.05, 0.46, 0]}>
-              <cylinderGeometry args={[0.02, 0.012, 0.26, 12]} />
+              <cylinderGeometry args={[0.018, 0.011, 0.26, 14]} />
               <AnimatedSolutionMaterial color={visual.solutionColor} opacity={0.85} />
             </mesh>
           )}
         </group>
       );
 
-    // 7. БЮРЕТКА (Burette mounted on stand)
-    case 'burette':
+    // 7. БЮРЕТКА (Precision Titration Burette with PTFE Stopcock & Spring Clamp)
+    case 'burette': {
+      const liqHeight = clampedFill * 0.72;
       return (
         <group>
           {!isDocked && (
             <>
-              <mesh position={[0, 0.025, 0]} material={darkMetalMat} castShadow receiveShadow>
-                <boxGeometry args={[0.45, 0.05, 0.34]} />
+              <mesh geometry={geos.smallStandBase} material={mats.castIron} castShadow receiveShadow />
+              <mesh position={[-0.14, 0.68, 0]} material={mats.stainless} castShadow>
+                <cylinderGeometry args={[0.018, 0.018, 1.32, 14]} />
               </mesh>
-              <mesh position={[-0.14, 0.68, 0]} material={metalMat} castShadow>
-                <cylinderGeometry args={[0.02, 0.02, 1.32, 12]} />
+              <BossheadClamp position={[-0.125, 0.96, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+              <mesh position={[-0.03, 0.96, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.stainless}>
+                <cylinderGeometry args={[0.012, 0.012, 0.2, 12]} />
               </mesh>
-              <mesh position={[-0.04, 1.02, 0]} rotation={[0, 0, Math.PI / 2]} material={metalMat}>
-                <cylinderGeometry args={[0.015, 0.015, 0.2, 10]} />
+              <mesh position={[0.08, 0.96, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.rubber}>
+                <torusGeometry args={[0.048, 0.01, 10, 22, Math.PI * 1.65]} />
               </mesh>
             </>
           )}
-          {/* Long glass burette column */}
-          <mesh position={[0.08, 0.82, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.042, 0.042, 0.92, 18, 1, true]} />
+          {/* Glass Column + Beaded Top Funnel Rim */}
+          <mesh position={[0.08, 0.82, 0]} material={mats.glass} renderOrder={4} castShadow>
+            <cylinderGeometry args={[0.042, 0.042, 0.92, 24, 1, true]} />
           </mesh>
-          {/* Stopcock */}
-          <mesh position={[0.08, 0.32, 0]}>
-            <cylinderGeometry args={[0.032, 0.032, 0.08, 14]} />
-            <meshStandardMaterial color="#f8fafc" roughness={0.3} />
+          <mesh position={[0.08, 1.28, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.glass} renderOrder={5}>
+            <torusGeometry args={[0.046, 0.008, 10, 22]} />
           </mesh>
-          <mesh position={[0.08, 0.32, 0.04]} rotation={[Math.PI / 2, 0, 0]}>
-            <boxGeometry args={[0.12, 0.025, 0.02]} />
-            <meshStandardMaterial color="#0284c7" roughness={0.3} />
+          {/* PTFE Stopcock Housing & Ribbed Valve Handle */}
+          <mesh position={[0.08, 0.32, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.ptfe}>
+            <cylinderGeometry args={[0.028, 0.028, 0.085, 18]} />
           </mesh>
-          {/* Tip */}
-          <mesh position={[0.08, 0.2, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.022, 0.008, 0.16, 12]} />
+          <mesh position={[0.08, 0.32, 0.046]} rotation={[Math.PI / 2, 0, 0]} material={mats.keckBlue}>
+            <boxGeometry args={[0.115, 0.024, 0.02]} />
+          </mesh>
+          {/* Tapered Delivery Tip */}
+          <mesh position={[0.08, 0.2, 0]} material={mats.glass} renderOrder={4}>
+            <cylinderGeometry args={[0.022, 0.007, 0.16, 16]} />
           </mesh>
           {hasFluidVisual && (
-            <mesh position={[0.08, 0.38 + (clampedFill * 0.72) / 2, 0]}>
-              <cylinderGeometry args={[0.034, 0.034, clampedFill * 0.72, 14]} />
-              <AnimatedSolutionMaterial color={visual.solutionColor} opacity={0.82} />
-            </mesh>
+            <group position={[0.08, 0, 0]}>
+              <SloshingLiquidColumn
+                baseY={0.38}
+                height={liqHeight}
+                bottomRadius={0.033}
+                topRadius={0.033}
+                color={visual.solutionColor}
+                opacity={Math.max(0.45, visual.solutionOpacity)}
+                isMixed={isMixed}
+                lastAddedTimestamp={lastAdded?.timestamp}
+                maxTilt={0.12}
+                isSoftwareGl={isSoftwareGl}
+              />
+            </group>
           )}
         </group>
       );
+    }
 
-    // 8. ВОРОНКА (Funnel on ring stand)
+    // 8. ВОРОНКА (Double-Walled Glass Funnel + Pleated Filter Paper)
     case 'funnel':
       return (
         <group>
           {!isDocked && (
             <>
-              <mesh position={[0, 0.02, 0]} material={darkMetalMat} castShadow>
-                <cylinderGeometry args={[0.24, 0.26, 0.04, 22]} />
+              <mesh geometry={geos.smallStandBase} scale={[0.9, 0.9, 0.9]} material={mats.castIron} castShadow receiveShadow />
+              <mesh position={[-0.16, 0.45, 0]} material={mats.stainless} castShadow>
+                <cylinderGeometry args={[0.017, 0.017, 0.86, 14]} />
               </mesh>
-              <mesh position={[-0.18, 0.45, 0]} material={metalMat}>
-                <cylinderGeometry args={[0.018, 0.018, 0.86, 10]} />
+              <BossheadClamp position={[-0.145, 0.65, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+              <mesh position={[-0.06, 0.65, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.stainless}>
+                <cylinderGeometry args={[0.012, 0.012, 0.16, 10]} />
               </mesh>
-              <mesh position={[0, 0.65, 0]} rotation={[Math.PI / 2, 0, 0]} material={metalMat}>
-                <torusGeometry args={[0.2, 0.014, 8, 22]} />
+              <mesh position={[0, 0.65, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.stainless}>
+                <torusGeometry args={[0.2, 0.014, 10, 28]} />
               </mesh>
             </>
           )}
-          <mesh position={[0, 0.12, 0]} geometry={funnelGeo} material={glassMat} renderOrder={4} />
-          {/* Filter paper cone */}
+          <mesh position={[0, 0.12, 0]} geometry={geos.funnelGlass} material={mats.glass} renderOrder={4} castShadow />
+          {/* Cellulose Filter Paper Cone */}
           <mesh position={[0, 0.78, 0]} rotation={[Math.PI, 0, 0]}>
-            <coneGeometry args={[0.3, 0.34, 20, 1, true]} />
-            <meshStandardMaterial color="#f8fafc" side={THREE.DoubleSide} roughness={0.92} />
+            <coneGeometry args={[0.295, 0.33, 24, 1, true]} />
+            <meshStandardMaterial color="#f5f5f0" side={THREE.DoubleSide} roughness={0.94} />
           </mesh>
         </group>
       );
 
-    // 9. ШТАТИВ (Retort Stand)
+    // 9. ШТАТИВ (Heavy Hammered Cast-Iron Retort Stand + 3-Prong Clamp + Support Ring)
     case 'retort_stand':
       return (
         <group>
-          <mesh position={[0, 0.035, 0]} material={darkMetalMat} castShadow receiveShadow>
-            <boxGeometry args={[0.58, 0.07, 0.4]} />
+          <mesh geometry={geos.standBase} material={mats.castIron} castShadow receiveShadow />
+          {/* 4 Rubber Anti-Slip Feet */}
+          {[
+            [-0.24, 0.005, -0.15],
+            [0.24, 0.005, -0.15],
+            [-0.24, 0.005, 0.15],
+            [0.24, 0.005, 0.15],
+          ].map(([fx, fy, fz], idx) => (
+            <mesh key={idx} position={[fx, fy, fz]} material={mats.rubber}>
+              <cylinderGeometry args={[0.025, 0.028, 0.01, 14]} />
+            </mesh>
+          ))}
+          {/* Machined Brass & Stainless Collar Nut + Chrome Rod */}
+          <mesh position={[-0.18, 0.075, 0]} material={mats.brass}>
+            <cylinderGeometry args={[0.044, 0.048, 0.032, 16]} />
           </mesh>
-          <mesh position={[-0.18, 0.68, 0]} material={metalMat} castShadow>
-            <cylinderGeometry args={[0.026, 0.026, 1.3, 14]} />
+          <mesh position={[-0.18, 0.71, 0]} material={mats.stainless} castShadow>
+            <cylinderGeometry args={[0.024, 0.024, 1.32, 18]} />
           </mesh>
-          {/* Upper Bosshead & Ring clamp */}
-          <mesh position={[-0.14, 0.86, 0]} material={darkMetalMat}>
-            <boxGeometry args={[0.12, 0.08, 0.08]} />
+          <mesh position={[-0.18, 1.375, 0]} material={mats.stainless}>
+            <sphereGeometry args={[0.025, 14, 12]} />
           </mesh>
-          <mesh position={[0.01, 0.86, 0]} rotation={[0, 0, Math.PI / 2]} material={metalMat}>
-            <cylinderGeometry args={[0.014, 0.014, 0.26, 10]} />
+
+          {/* Upper Bosshead + Support Ring */}
+          <BossheadClamp position={[-0.165, 0.86, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+          <mesh position={[0.01, 0.86, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.stainless} castShadow>
+            <cylinderGeometry args={[0.013, 0.013, 0.24, 12]} />
           </mesh>
-          <mesh position={[0.18, 0.86, 0]} rotation={[Math.PI / 2, 0, 0]} material={metalMat}>
-            <torusGeometry args={[0.16, 0.016, 10, 24]} />
+          <mesh position={[0.18, 0.86, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.stainless} castShadow>
+            <torusGeometry args={[0.16, 0.015, 12, 32]} />
           </mesh>
-          {/* Lower Bosshead & Test-Tube Clamp Jaw */}
-          <mesh position={[-0.14, 0.56, 0]} material={darkMetalMat}>
-            <boxGeometry args={[0.11, 0.075, 0.075]} />
+
+          {/* Lower Bosshead + Neoprene-Sleeved 3-Prong Clamp */}
+          <BossheadClamp position={[-0.165, 0.56, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+          <mesh position={[-0.06, 0.56, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.stainless} castShadow>
+            <cylinderGeometry args={[0.012, 0.012, 0.14, 12]} />
           </mesh>
-          <mesh position={[-0.06, 0.56, 0]} rotation={[0, 0, Math.PI / 2]} material={metalMat}>
-            <cylinderGeometry args={[0.013, 0.013, 0.14, 10]} />
-          </mesh>
-          <mesh position={[0.05, 0.56, 0]} rotation={[Math.PI / 2, 0, 0]} material={metalMat}>
-            <torusGeometry args={[0.115, 0.015, 8, 22, Math.PI * 1.55]} />
+          <mesh position={[0.05, 0.56, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.rubber}>
+            <torusGeometry args={[0.115, 0.016, 10, 26, Math.PI * 1.55]} />
           </mesh>
         </group>
       );
 
-    // 10. СПИРТОВКА (Alcohol Burner)
+    // 10. СПИРТОВКА (Thick Borosilicate Alcohol Burner + Knurled Brass Collar + Snuffer Cap)
     case 'alcohol_burner':
       return (
         <group>
-          {/* Faceted Glass Fuel Reservoir */}
-          <mesh position={[0, 0.14, 0]} material={glassMat} renderOrder={4} castShadow>
-            <cylinderGeometry args={[0.2, 0.24, 0.28, 10]} />
+          {/* Sculpted Heavy Glass Reservoir */}
+          <mesh geometry={geos.alcoholBurnerGlass} material={mats.glass} renderOrder={4} castShadow />
+          {/* Clear Ethanol Fuel (sloshes when burner is moved) & Submerged Cotton Wick Tail */}
+          <SloshingLiquidColumn
+            baseY={0.025}
+            height={0.15}
+            bottomRadius={0.21}
+            topRadius={0.188}
+            color="#dbeafe"
+            opacity={0.35}
+            maxTilt={0.09}
+            isSoftwareGl={isSoftwareGl}
+          />
+          <mesh position={[0, 0.15, 0]} rotation={[0.12, 0, 0.16]}>
+            <cylinderGeometry args={[0.013, 0.015, 0.24, 10]} />
+            <meshStandardMaterial color="#ede9de" roughness={0.95} />
           </mesh>
-          {/* Alcohol inside reservoir */}
-          <mesh position={[0, 0.11, 0]}>
-            <cylinderGeometry args={[0.18, 0.21, 0.18, 10]} />
-            <meshStandardMaterial color="#bae6fd" transparent opacity={0.45} />
+          {/* Knurled Brass Threaded Neck Collar */}
+          <mesh position={[0, 0.302, 0]} material={mats.brass} castShadow>
+            <cylinderGeometry args={[0.078, 0.098, 0.052, 24]} />
           </mesh>
-          {/* Brass neck collar */}
-          <mesh position={[0, 0.3, 0]} material={brassMat}>
-            <cylinderGeometry args={[0.08, 0.1, 0.06, 16]} />
+          <mesh position={[0, 0.332, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.brass}>
+            <torusGeometry args={[0.072, 0.008, 8, 24]} />
           </mesh>
-          {/* Wick holder */}
-          <mesh position={[0, 0.36, 0]} material={metalMat}>
-            <cylinderGeometry args={[0.028, 0.032, 0.08, 12]} />
+          {/* Stainless Wick Tube */}
+          <mesh position={[0, 0.365, 0]} material={mats.stainless}>
+            <cylinderGeometry args={[0.025, 0.03, 0.08, 16]} />
           </mesh>
-          {/* Cotton wick */}
-          <mesh position={[0, 0.42, 0]}>
-            <cylinderGeometry args={[0.015, 0.018, 0.06, 10]} />
-            <meshStandardMaterial color="#e2e8f0" roughness={0.95} />
+          {/* Braided Cotton Wick Tip */}
+          <mesh position={[0, 0.422, 0]}>
+            <cylinderGeometry args={[0.014, 0.017, 0.052, 12]} />
+            <meshStandardMaterial color={isHeating ? '#27272a' : '#e5e7eb'} roughness={0.95} />
           </mesh>
+          {/* Ground-glass Snuffer Cap resting neatly beside burner */}
+          <group position={[0.31, 0.0, 0.1]}>
+            <mesh position={[0, 0.048, 0]} material={mats.glass} renderOrder={4} castShadow>
+              <cylinderGeometry args={[0.042, 0.058, 0.095, 20]} />
+            </mesh>
+            <mesh position={[0, 0.105, 0]} material={mats.brass}>
+              <sphereGeometry args={[0.016, 12, 10]} />
+            </mesh>
+          </group>
           <AnimatedFlame active={isHeating} position={[0, 0.43, 0]} scale={0.95} />
         </group>
       );
 
-    // 11. КОНДЕНСАТОР (Liebig Condenser with condensation drop)
+    // 11. КОНДЕНСАТОР (Liebig Condenser with Frosted 24/40 Joints & Coolant Hose Barbs)
     case 'condenser':
       return (
         <group>
           {!isDocked && (
             <>
-              <mesh position={[0, 0.025, 0]} material={darkMetalMat} castShadow>
-                <boxGeometry args={[0.75, 0.05, 0.3]} />
+              <mesh geometry={geos.smallStandBase} scale={[1.65, 1, 0.9]} material={mats.castIron} castShadow receiveShadow />
+              <mesh position={[-0.25, 0.32, 0]} material={mats.stainless} castShadow>
+                <cylinderGeometry args={[0.015, 0.015, 0.62, 14]} />
               </mesh>
-              <mesh position={[-0.25, 0.32, 0]} material={metalMat}>
-                <cylinderGeometry args={[0.015, 0.015, 0.58, 10]} />
+              <mesh position={[0.25, 0.22, 0]} material={mats.stainless} castShadow>
+                <cylinderGeometry args={[0.015, 0.015, 0.42, 14]} />
               </mesh>
-              <mesh position={[0.25, 0.22, 0]} material={metalMat}>
-                <cylinderGeometry args={[0.015, 0.015, 0.38, 10]} />
-              </mesh>
+              <BossheadClamp position={[-0.25, 0.46, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+              <BossheadClamp position={[0.25, 0.3, 0]} castIron={mats.castIron} stainless={mats.stainless} />
             </>
           )}
           {/* Angled Liebig Condenser Body */}
           <group position={[0, 0.38, 0]} rotation={[0, 0, -0.32]}>
-            <mesh rotation={[0, 0, Math.PI / 2]} material={glassMat} renderOrder={3}>
-              <cylinderGeometry args={[0.035, 0.035, 1.15, 16, 1, true]} />
+            <mesh rotation={[0, 0, Math.PI / 2]} material={mats.glass} renderOrder={3}>
+              <cylinderGeometry args={[0.032, 0.032, 1.15, 22, 1, true]} />
             </mesh>
-            <mesh rotation={[0, 0, Math.PI / 2]} material={glassMat} renderOrder={4}>
-              <cylinderGeometry args={[0.085, 0.085, 0.78, 20, 1, true]} />
+            {/* Frosted 24/40 end joints */}
+            <mesh position={[-0.53, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.frostedGlass} renderOrder={5}>
+              <cylinderGeometry args={[0.036, 0.038, 0.09, 20]} />
+            </mesh>
+            <mesh position={[0.53, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.frostedGlass} renderOrder={5}>
+              <cylinderGeometry args={[0.038, 0.035, 0.09, 20]} />
+            </mesh>
+            {/* Outer Cooling Jacket */}
+            <mesh rotation={[0, 0, Math.PI / 2]} material={mats.glass} renderOrder={4}>
+              <cylinderGeometry args={[0.082, 0.082, 0.78, 28, 1, true]} />
             </mesh>
             <mesh rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.075, 0.075, 0.76, 16]} />
-              <meshStandardMaterial color="#38bdf8" transparent opacity={0.22} depthWrite={false} />
+              <cylinderGeometry args={[0.072, 0.072, 0.76, 20]} />
+              <meshStandardMaterial color="#bae6fd" transparent opacity={0.22} depthWrite={false} />
             </mesh>
-            <mesh position={[-0.28, 0.11, 0]} material={glassMat} renderOrder={4}>
-              <cylinderGeometry args={[0.018, 0.018, 0.12, 10]} />
+            {/* Glass Water Hose Barbs */}
+            <mesh position={[-0.28, 0.11, 0]} material={mats.glass} renderOrder={4}>
+              <cylinderGeometry args={[0.016, 0.018, 0.12, 14]} />
             </mesh>
-            <mesh position={[0.28, -0.11, 0]} material={glassMat} renderOrder={4}>
-              <cylinderGeometry args={[0.018, 0.018, 0.12, 10]} />
+            <mesh position={[0.28, -0.11, 0]} material={mats.glass} renderOrder={4}>
+              <cylinderGeometry args={[0.016, 0.018, 0.12, 14]} />
             </mesh>
           </group>
           <mesh ref={condDropRef} position={[0.53, 0.2, 0]}>
-            <sphereGeometry args={[0.022, 10, 10]} />
+            <sphereGeometry args={[0.022, 12, 12]} />
             <meshStandardMaterial color={visual.distillateColor || '#bae6fd'} transparent opacity={0.85} />
           </mesh>
           <group position={[0.53, 0, 0]}>
@@ -896,7 +1014,7 @@ export function EquipmentModel3D({
         </group>
       );
 
-    // 12. ТЕРМОМЕТР (Thermometer with live temperature column)
+    // 12. ТЕРМОМЕТР (Porcelain-Backed Laboratory Glass Thermometer)
     case 'thermometer': {
       const tempNorm = Math.max(0.05, Math.min(1, (temperatureC + 10) / 300));
       const colHeight = tempNorm * 0.78;
@@ -904,50 +1022,55 @@ export function EquipmentModel3D({
         <group>
           {!isDocked && (
             <>
-              <mesh position={[0, 0.02, 0]} material={darkMetalMat} castShadow>
-                <cylinderGeometry args={[0.18, 0.2, 0.04, 18]} />
+              <mesh geometry={geos.smallStandBase} scale={[0.75, 0.8, 0.75]} material={mats.castIron} castShadow receiveShadow />
+              <mesh position={[-0.1, 0.52, 0]} material={mats.stainless} castShadow>
+                <cylinderGeometry args={[0.011, 0.011, 1.0, 12]} />
               </mesh>
-              <mesh position={[-0.1, 0.52, 0]} material={metalMat}>
-                <cylinderGeometry args={[0.012, 0.012, 1.0, 10]} />
+              <BossheadClamp position={[-0.09, 0.78, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+              <mesh position={[-0.03, 0.78, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.stainless}>
+                <cylinderGeometry args={[0.009, 0.009, 0.12, 10]} />
               </mesh>
-              <mesh position={[-0.04, 0.78, 0]} rotation={[0, 0, Math.PI / 2]} material={metalMat}>
-                <cylinderGeometry args={[0.01, 0.01, 0.12, 8]} />
+              <mesh position={[0.04, 0.78, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.rubber}>
+                <torusGeometry args={[0.032, 0.007, 8, 18]} />
               </mesh>
             </>
           )}
-          {/* Thermometer glass stem */}
-          <mesh position={[0.04, 0.62, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.028, 0.028, 0.96, 14]} />
+          {/* Protective Glass Outer Sheath + Porcelain Graduated Backing Strip */}
+          <mesh position={[0.04, 0.62, 0]} material={mats.glass} renderOrder={4}>
+            <cylinderGeometry args={[0.028, 0.028, 0.96, 20]} />
           </mesh>
-          {/* Bulb */}
+          <mesh position={[0.04, 0.62, -0.005]}>
+            <planeGeometry args={[0.034, 0.86]} />
+            <meshStandardMaterial map={thermTex} roughness={0.35} />
+          </mesh>
+          <mesh position={[0.04, 1.11, 0]} material={mats.keckBlue}>
+            <cylinderGeometry args={[0.016, 0.022, 0.035, 14]} />
+          </mesh>
+          {/* Bulb + Crimson Capillary Alcohol Column */}
           <mesh position={[0.04, 0.13, 0]}>
-            <sphereGeometry args={[0.045, 14, 14]} />
-            <meshStandardMaterial color="#ef4444" roughness={0.2} />
+            <sphereGeometry args={[0.042, 18, 16]} />
+            <meshStandardMaterial color="#dc2626" roughness={0.18} />
           </mesh>
-          {/* Rising red alcohol column */}
-          <mesh position={[0.04, 0.16 + colHeight / 2, 0]}>
-            <cylinderGeometry args={[0.012, 0.012, colHeight, 10]} />
-            <meshStandardMaterial color="#ef4444" emissive="#dc2626" emissiveIntensity={0.35} />
+          <mesh position={[0.04, 0.16 + colHeight / 2, 0.006]}>
+            <cylinderGeometry args={[0.009, 0.009, colHeight, 12]} />
+            <meshStandardMaterial color="#ef4444" emissive="#dc2626" emissiveIntensity={0.3} />
           </mesh>
         </group>
       );
     }
 
-    // 13. ШИШАИ СОАТӢ (Watch Glass)
+    // 13. ШИШАИ СОАТӢ (Double-Walled Optical Watch Glass)
     case 'watch_glass':
       return (
         <group ref={animGroupRef}>
-          {/* Concave glass dish */}
-          <mesh position={[0, 0.18, 0]} material={glassMat} renderOrder={4} castShadow>
-            <sphereGeometry args={[0.38, 28, 14, 0, Math.PI * 2, Math.PI * 0.68, Math.PI * 0.32]} />
-          </mesh>
+          <mesh geometry={geos.watchGlassDish} material={mats.glass} renderOrder={4} castShadow />
           {hasFluidVisual && (
-            <mesh position={[0, 0.04, 0]}>
-              <cylinderGeometry args={[0.24, 0.16, 0.03, 22]} />
+            <mesh position={[0, 0.045, 0]}>
+              <cylinderGeometry args={[0.24, 0.15, 0.026, 28]} />
               <AnimatedSolutionMaterial
                 color={visual.solutionColor}
                 opacity={Math.max(0.5, visual.solutionOpacity)}
-                roughness={0.2}
+                roughness={0.14}
               />
             </mesh>
           )}
@@ -956,12 +1079,14 @@ export function EquipmentModel3D({
             color={visual.solidColor}
             radius={0.16}
             baseY={0.03}
+            isSoftwareGl={isSoftwareGl}
           />
           <SaltCrystalsLayer
             active={hasContents && visual.hasSaltCrystals}
             color={visual.saltColor}
             radius={0.17}
             baseY={0.032}
+            isSoftwareGl={isSoftwareGl}
           />
           <PouringStreamEffect
             timestamp={lastAdded?.timestamp}
@@ -971,50 +1096,109 @@ export function EquipmentModel3D({
             targetY={0.05}
           />
           <RisingVapor active={visual.hasVapor} color={visual.vaporColor} originY={0.14} spread={0.14} />
-          <AnimatedFlame active={visual.hasFlame} position={[0, 0.05, 0]} scale={0.9} primaryColor={visual.flameColor} />
+          <AnimatedFlame
+            active={visual.hasFlame}
+            position={[0, 0.05, 0]}
+            scale={0.9}
+            primaryColor={visual.flameColor}
+            innerColor={visual.flameInnerColor}
+          />
         </group>
       );
 
-    // 14. МИЗОНИ ЭЛЕКТРОНӢ (Electronic Balance with live LCD)
+    // 14. МИЗОНИ ЭЛЕКТРОНӢ (Analytical Balance with 3-Sided Glass Draft Shield)
     case 'electronic_balance':
       return (
         <group>
-          {/* Angled chassis */}
-          <mesh position={[0, 0.07, 0]} material={darkMetalMat} castShadow receiveShadow>
-            <boxGeometry args={[0.68, 0.14, 0.76]} />
+          {/* Chamfered Die-Cast Housing */}
+          <mesh geometry={geos.balanceChassis} material={mats.castIron} castShadow receiveShadow />
+          {/* Rubber Leveling Feet */}
+          {[
+            [-0.28, 0.005, -0.32],
+            [0.28, 0.005, -0.32],
+            [-0.28, 0.005, 0.32],
+            [0.28, 0.005, 0.32],
+          ].map(([fx, fy, fz], idx) => (
+            <mesh key={idx} position={[fx, fy, fz]} material={mats.rubber}>
+              <cylinderGeometry args={[0.026, 0.028, 0.01, 14]} />
+            </mesh>
+          ))}
+          {/* Recessed Weighing Deck & Brushed Stainless Pan */}
+          <mesh position={[0, 0.132, -0.05]} material={mats.rubber}>
+            <cylinderGeometry args={[0.27, 0.27, 0.008, 32]} />
           </mesh>
-          {/* Front display bevel */}
-          <mesh position={[0, 0.06, 0.39]} rotation={[-0.4, 0, 0]} material={darkMetalMat}>
-            <boxGeometry args={[0.58, 0.1, 0.06]} />
+          <mesh position={[0, 0.156, -0.05]} material={mats.stainless} castShadow receiveShadow>
+            <cylinderGeometry args={[0.245, 0.245, 0.024, 36]} />
           </mesh>
-          {/* Live LCD screen */}
-          <mesh position={[0, 0.066, 0.422]} rotation={[-0.4, 0, 0]}>
-            <planeGeometry args={[0.42, 0.085]} />
-            <meshBasicMaterial map={lcdTex} />
+
+          {/* 3-Sided Analytical Glass Draft Shield + Aluminum Frame Posts */}
+          {[
+            [-0.31, 0.36, -0.35],
+            [0.31, 0.36, -0.35],
+            [-0.31, 0.36, 0.24],
+            [0.31, 0.36, 0.24],
+          ].map(([px, py, pz], idx) => (
+            <mesh key={idx} position={[px, py, pz]} material={mats.stainless} castShadow>
+              <boxGeometry args={[0.022, 0.44, 0.022]} />
+            </mesh>
+          ))}
+          {/* Top Frame Rails */}
+          <mesh position={[0, 0.58, -0.35]} material={mats.stainless}>
+            <boxGeometry args={[0.64, 0.02, 0.024]} />
           </mesh>
-          {/* Weighing stainless steel pan */}
-          <mesh position={[0, 0.16, -0.05]} material={metalMat} castShadow>
-            <cylinderGeometry args={[0.25, 0.25, 0.028, 28]} />
+          <mesh position={[0, 0.58, 0.24]} material={mats.stainless}>
+            <boxGeometry args={[0.64, 0.02, 0.024]} />
           </mesh>
-          {/* Sample powder/crystals if weighed */}
+          <mesh position={[-0.31, 0.58, -0.055]} material={mats.stainless}>
+            <boxGeometry args={[0.024, 0.02, 0.6]} />
+          </mesh>
+          <mesh position={[0.31, 0.58, -0.055]} material={mats.stainless}>
+            <boxGeometry args={[0.024, 0.02, 0.6]} />
+          </mesh>
+          {/* Left, Right & Back Glass Panels */}
+          <mesh position={[-0.31, 0.36, -0.055]} material={mats.glass} renderOrder={4}>
+            <boxGeometry args={[0.008, 0.42, 0.56]} />
+          </mesh>
+          <mesh position={[0.31, 0.36, -0.055]} material={mats.glass} renderOrder={4}>
+            <boxGeometry args={[0.008, 0.42, 0.56]} />
+          </mesh>
+          <mesh position={[0, 0.36, -0.35]} material={mats.glass} renderOrder={4}>
+            <boxGeometry args={[0.6, 0.42, 0.008]} />
+          </mesh>
+          {/* Angled Control Panel Bevel + Backlit LCD */}
+          <mesh position={[0, 0.058, 0.388]} rotation={[-0.42, 0, 0]} material={mats.castIron} castShadow>
+            <boxGeometry args={[0.58, 0.105, 0.055]} />
+          </mesh>
+          {lcdTex && (
+            <mesh position={[0, 0.066, 0.418]} rotation={[-0.42, 0, 0]}>
+              <planeGeometry args={[0.42, 0.088]} />
+              <meshBasicMaterial map={lcdTex} />
+            </mesh>
+          )}
+          {/* Tactile Membrane Buttons (TARE / CAL / MODE) */}
+          {[-0.245, 0.245].map((bx) => (
+            <mesh key={bx} position={[bx, 0.064, 0.416]} rotation={[-0.42, 0, 0]} material={mats.keckBlue}>
+              <boxGeometry args={[0.042, 0.032, 0.008]} />
+            </mesh>
+          ))}
           {hasContents && (
-            <mesh position={[0, 0.19, -0.05]}>
-              <coneGeometry args={[0.11, 0.06, 16]} />
+            <mesh position={[0, 0.188, -0.05]}>
+              <coneGeometry args={[0.105, 0.055, 20]} />
               <meshStandardMaterial color={visual.solidColor || visual.solutionColor} roughness={0.85} />
             </mesh>
           )}
         </group>
       );
 
-    // 15. ҲАВАНГ ВА КӮБАНДА (Mortar and Pestle)
+    // 15. ҲАВАНГ ВА КӮБАНДА (Glazed Porcelain Mortar & Sculpted Pestle)
     case 'mortar_pestle':
       return (
         <group>
-          <mesh geometry={mortarGeo} material={ceramicMat} castShadow receiveShadow />
+          <mesh geometry={geos.mortarCeramic} material={mats.porcelain} castShadow receiveShadow />
           {hasFluidVisual && (
             <mesh position={[0, 0.13, 0]}>
-              <cylinderGeometry args={[0.23, 0.16, 0.05, 20]} />
-              <AnimatedSolutionMaterial color={visual.solutionColor} opacity={0.85} roughness={0.85} />
+              <cylinderGeometry args={[0.23, 0.16, 0.05, 24]} />
+              <AnimatedSolutionMaterial color={visual.solutionColor} opacity={0.85} roughness={0.78} />
             </mesh>
           )}
           <SolidChunksLayer
@@ -1022,12 +1206,14 @@ export function EquipmentModel3D({
             color={visual.solidColor || visual.solutionColor}
             radius={0.14}
             baseY={0.1}
+            isSoftwareGl={isSoftwareGl}
           />
           <SaltCrystalsLayer
             active={hasContents && visual.hasSaltCrystals}
             color={visual.saltColor}
             radius={0.15}
             baseY={0.11}
+            isSoftwareGl={isSoftwareGl}
           />
           <PouringStreamEffect
             timestamp={lastAdded?.timestamp}
@@ -1037,107 +1223,161 @@ export function EquipmentModel3D({
             targetY={0.14}
           />
           <group ref={pestleRef}>
-            <mesh position={[0.06, 0.34, 0]} rotation={[0.15, 0, -0.45]} material={ceramicMat} castShadow>
-              <capsuleGeometry args={[0.055, 0.36, 8, 14]} />
-            </mesh>
+            <mesh
+              position={[0.03, 0.14, 0]}
+              rotation={[0.14, 0, -0.44]}
+              geometry={geos.pestleCeramic}
+              material={mats.porcelain}
+              castShadow
+            />
           </group>
+          <RisingVapor active={visual.hasVapor} color={visual.gasColor || visual.vaporColor} originY={0.14} spread={0.12} />
+          <AnimatedFlame
+            active={visual.hasFlame}
+            position={[0, 0.16, 0]}
+            scale={0.82}
+            primaryColor={visual.flameColor}
+            innerColor={visual.flameInnerColor}
+          />
         </group>
       );
 
-    // 16. МИКРОСКОП (Optical Microscope)
+    // 16. МИКРОСКОП (Optical Laboratory Microscope with Coaxial Focus & Color-Ringed Objectives)
     case 'microscope':
       return (
         <group>
-          {/* Base */}
-          <mesh position={[0, 0.035, 0]} material={darkMetalMat} castShadow receiveShadow>
-            <boxGeometry args={[0.46, 0.07, 0.56]} />
+          <mesh geometry={geos.microscopeBase} material={mats.castIron} castShadow receiveShadow />
+          {/* Abbe Condenser & Warm Illuminator Field Lens */}
+          <mesh position={[0, 0.088, 0.07]} material={mats.stainless}>
+            <cylinderGeometry args={[0.072, 0.082, 0.032, 22]} />
           </mesh>
-          {/* Light illuminator */}
-          <mesh position={[0, 0.085, 0.08]}>
-            <cylinderGeometry args={[0.07, 0.08, 0.03, 16]} />
-            <meshStandardMaterial color="#38bdf8" emissive="#0ea5e9" emissiveIntensity={0.6} />
+          <mesh position={[0, 0.106, 0.07]}>
+            <cylinderGeometry args={[0.052, 0.052, 0.008, 20]} />
+            <meshStandardMaterial color="#fffbeb" emissive="#fef3c7" emissiveIntensity={0.85} />
           </mesh>
-          {/* Curved Arm */}
-          <mesh position={[0, 0.42, -0.16]} material={ceramicMat} castShadow>
-            <boxGeometry args={[0.12, 0.72, 0.14]} />
+          {/* Sweeping Porcelain Enamel C-Arm */}
+          <mesh position={[0, 0.34, -0.19]} rotation={[-0.12, 0, 0]} material={mats.porcelain} castShadow>
+            <boxGeometry args={[0.11, 0.56, 0.13]} />
           </mesh>
-          <mesh position={[0, 0.75, -0.04]} material={ceramicMat} castShadow>
-            <boxGeometry args={[0.12, 0.1, 0.28]} />
+          <mesh position={[0, 0.65, -0.14]} rotation={[0.25, 0, 0]} material={mats.porcelain} castShadow>
+            <boxGeometry args={[0.11, 0.24, 0.12]} />
           </mesh>
-          {/* Mechanical stage */}
-          <mesh position={[0, 0.34, 0.06]} material={darkMetalMat} castShadow>
-            <boxGeometry args={[0.32, 0.03, 0.3]} />
+          <mesh position={[0, 0.76, -0.02]} material={mats.porcelain} castShadow>
+            <boxGeometry args={[0.115, 0.095, 0.28]} />
           </mesh>
-          {/* Glass slide */}
-          <mesh position={[0, 0.36, 0.06]} material={glassMat}>
-            <boxGeometry args={[0.18, 0.01, 0.07]} />
+          {/* Coaxial Brass & Knurled Black Coarse / Fine Focus Drums */}
+          {[-0.075, 0.075].map((fx) => (
+            <group key={fx} position={[fx, 0.26, -0.17]}>
+              <mesh rotation={[0, 0, Math.PI / 2]} material={mats.rubber}>
+                <cylinderGeometry args={[0.048, 0.048, 0.028, 22]} />
+              </mesh>
+              <mesh position={[Math.sign(fx) * 0.022, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.brass}>
+                <cylinderGeometry args={[0.026, 0.026, 0.022, 18]} />
+              </mesh>
+            </group>
+          ))}
+          {/* Mechanical XY Stage + Stainless Specimen Clips + Glass Slide */}
+          <mesh position={[0, 0.34, 0.07]} material={mats.castIron} castShadow>
+            <boxGeometry args={[0.32, 0.028, 0.3]} />
           </mesh>
-          {/* Nosepiece & 3 Objectives */}
-          <mesh position={[0, 0.63, 0.06]} material={metalMat}>
-            <cylinderGeometry args={[0.07, 0.08, 0.04, 16]} />
+          <mesh position={[0, 0.358, 0.07]} material={mats.glass}>
+            <boxGeometry args={[0.18, 0.008, 0.07]} />
           </mesh>
-          <mesh position={[0, 0.54, 0.06]} material={metalMat}>
-            <cylinderGeometry args={[0.022, 0.018, 0.14, 12]} />
+          {[-0.06, 0.06].map((cx) => (
+            <mesh key={cx} position={[cx, 0.365, 0.045]} material={mats.stainless}>
+              <boxGeometry args={[0.015, 0.006, 0.055]} />
+            </mesh>
+          ))}
+          {/* Revolving Nosepiece & 3 Color-Banded Objectives */}
+          <mesh position={[0, 0.65, 0.07]} material={mats.castIron}>
+            <cylinderGeometry args={[0.072, 0.084, 0.042, 24]} />
           </mesh>
-          <mesh position={[0.045, 0.56, 0.02]} rotation={[0.2, 0, -0.25]} material={metalMat}>
-            <cylinderGeometry args={[0.02, 0.016, 0.12, 10]} />
+          {[
+            { pos: [0, 0.56, 0.07] as [number, number, number], rot: [0, 0, 0] as [number, number, number], band: '#2563eb', len: 0.14 },
+            { pos: [0.05, 0.575, 0.03] as [number, number, number], rot: [0.22, 0, -0.26] as [number, number, number], band: '#eab308', len: 0.115 },
+            { pos: [-0.05, 0.585, 0.03] as [number, number, number], rot: [0.22, 0, 0.26] as [number, number, number], band: '#dc2626', len: 0.095 },
+          ].map((obj, idx) => (
+            <group key={idx} position={obj.pos} rotation={obj.rot}>
+              <mesh material={mats.stainless}>
+                <cylinderGeometry args={[0.021, 0.016, obj.len, 16]} />
+              </mesh>
+              <mesh position={[0, -obj.len * 0.25, 0]}>
+                <cylinderGeometry args={[0.02, 0.02, 0.016, 16]} />
+                <meshStandardMaterial color={obj.band} roughness={0.3} />
+              </mesh>
+            </group>
+          ))}
+          {/* Inclined Head Tube + Eyepiece + Soft Rubber Eyecup */}
+          <mesh position={[0, 0.89, 0.09]} rotation={[0.42, 0, 0]} material={mats.castIron} castShadow>
+            <cylinderGeometry args={[0.036, 0.044, 0.26, 22]} />
           </mesh>
-          {/* Eyepiece */}
-          <mesh position={[0, 0.9, 0.08]} rotation={[0.35, 0, 0]} material={darkMetalMat} castShadow>
-            <cylinderGeometry args={[0.038, 0.042, 0.28, 16]} />
+          <mesh position={[0, 1.0, 0.14]} rotation={[0.42, 0, 0]} material={mats.rubber}>
+            <cylinderGeometry args={[0.041, 0.038, 0.035, 20]} />
           </mesh>
         </group>
       );
 
-    // 17. ДАСТГОҲИ ДИСТИЛЯТСИЯ (Distillation Apparatus with live condensation & distillate collection)
+    // 17. ДАСТГОҲИ ДИСТИЛЯТСИЯ (Full Glassware & Cast-Iron Distillation Rig with Keck Clips & Coolant Hoses)
     case 'distillation_apparatus': {
       const thermHeight = Math.max(0.04, Math.min(0.22, ((temperatureC - 10) / 200) * 0.22));
       return (
         <group>
-          {/* Left Retort Stand + Burner + Round Flask */}
-          <mesh position={[-0.65, 0.03, 0]} material={darkMetalMat} castShadow receiveShadow>
-            <boxGeometry args={[0.52, 0.06, 0.42]} />
+          {/* Left Hammered Cast-Iron Stand + Rod + Bosshead Clamp */}
+          <mesh position={[-0.65, 0, 0]} geometry={geos.standBase} scale={[0.92, 0.92, 1.05]} material={mats.castIron} castShadow receiveShadow />
+          <mesh position={[-0.84, 0.62, 0]} material={mats.stainless} castShadow>
+            <cylinderGeometry args={[0.019, 0.019, 1.18, 16]} />
           </mesh>
-          <mesh position={[-0.84, 0.62, 0]} material={metalMat}>
-            <cylinderGeometry args={[0.02, 0.02, 1.18, 12]} />
+          <BossheadClamp position={[-0.825, 0.72, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+          <mesh position={[-0.73, 0.72, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.stainless}>
+            <cylinderGeometry args={[0.013, 0.013, 0.2, 12]} />
           </mesh>
-          <mesh position={[-0.73, 0.72, 0]} rotation={[0, 0, Math.PI / 2]} material={metalMat}>
-            <cylinderGeometry args={[0.014, 0.014, 0.22, 10]} />
+          {/* Support Ring + Ceramic Wire Gauze under Flask */}
+          <mesh position={[-0.62, 0.305, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.stainless}>
+            <torusGeometry args={[0.165, 0.012, 10, 26]} />
           </mesh>
-          {/* Heating burner underneath left flask */}
-          <mesh position={[-0.62, 0.14, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.14, 0.16, 0.16, 12]} />
+          <mesh position={[-0.62, 0.308, 0]} material={mats.porcelain}>
+            <cylinderGeometry args={[0.15, 0.15, 0.01, 20]} />
           </mesh>
-          <mesh position={[-0.62, 0.23, 0]} material={brassMat}>
-            <cylinderGeometry args={[0.04, 0.06, 0.03, 12]} />
-          </mesh>
-          <AnimatedFlame active={isHeating} position={[-0.62, 0.24, 0]} scale={0.75} />
 
-          {/* Distillation Round Flask */}
-          <mesh position={[-0.62, 0.54, 0]} material={glassMat} renderOrder={4}>
-            <sphereGeometry args={[0.24, 22, 18]} />
+          {/* Heating Burner underneath Left Round-Bottom Flask */}
+          <mesh position={[-0.62, 0, 0]} scale={[0.68, 0.62, 0.68]} geometry={geos.alcoholBurnerGlass} material={mats.glass} renderOrder={4} />
+          <mesh position={[-0.62, 0.185, 0]} material={mats.brass}>
+            <cylinderGeometry args={[0.045, 0.058, 0.036, 18]} />
           </mesh>
+          <AnimatedFlame active={isHeating} position={[-0.62, 0.21, 0]} scale={0.72} />
+
+          {/* Seamless Distillation Round Flask */}
+          <mesh position={[-0.62, 0.31, 0]} scale={[0.72, 0.68, 0.72]} geometry={geos.roundFlaskGlass} material={mats.glass} renderOrder={4} castShadow />
           {hasFluidVisual && (
-            <mesh position={[-0.62, 0.48, 0]}>
-              <sphereGeometry args={[0.215, 18, 14]} />
-              <AnimatedSolutionMaterial
+            <group position={[-0.62, 0, 0]}>
+              <SloshingLiquidSphere
+                centerY={0.51}
+                radius={0.212}
+                fillRatio={Math.max(0.4, Math.min(0.8, 0.35 + clampedFill * 0.45))}
                 color={visual.solutionColor}
-                opacity={Math.max(0.42, visual.solutionOpacity)}
+                opacity={Math.max(0.32, visual.solutionOpacity)}
+                isMixed={isMixed}
+                isBoiling={visual.hasBubbles || distillingActive}
+                bubbleIntensity={visual.bubbleIntensity || 0.7}
+                lastAddedTimestamp={lastAdded?.timestamp}
+                isSoftwareGl={isSoftwareGl}
               />
-            </mesh>
+            </group>
           )}
           <group position={[-0.62, 0, 0]}>
             <SolidChunksLayer
               active={hasContents && visual.hasSolidChunks}
               color={visual.solidColor}
               radius={0.12}
-              baseY={0.32}
+              baseY={0.34}
+              isSoftwareGl={isSoftwareGl}
             />
             <SaltCrystalsLayer
               active={hasContents && visual.hasSaltCrystals}
               color={visual.saltColor}
               radius={0.13}
-              baseY={0.33}
+              baseY={0.345}
+              isSoftwareGl={isSoftwareGl}
             />
             <PouringStreamEffect
               timestamp={lastAdded?.timestamp}
@@ -1147,62 +1387,84 @@ export function EquipmentModel3D({
               targetY={0.44}
             />
           </group>
-          {/* Distillation neck + Thermometer */}
-          <mesh position={[-0.62, 0.88, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.055, 0.055, 0.34, 16]} />
+
+          {/* Frosted Ground-Glass Still Head + Blue Keck Clip + Thermometer */}
+          <mesh position={[-0.62, 0.9, 0]} material={mats.frostedGlass} renderOrder={5}>
+            <cylinderGeometry args={[0.058, 0.058, 0.16, 20]} />
           </mesh>
-          <mesh position={[-0.62, 1.05, 0]} material={rubberMat}>
-            <cylinderGeometry args={[0.058, 0.05, 0.07, 14]} />
+          <mesh position={[-0.62, 0.88, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.keckBlue}>
+            <torusGeometry args={[0.064, 0.011, 8, 18, Math.PI * 1.5]} />
           </mesh>
-          <mesh position={[-0.62, 1.16, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.016, 0.016, 0.26, 10]} />
+          <mesh position={[-0.62, 1.04, 0]} material={mats.rubber}>
+            <cylinderGeometry args={[0.058, 0.05, 0.065, 16]} />
+          </mesh>
+          <mesh position={[-0.62, 1.16, 0]} material={mats.glass} renderOrder={4}>
+            <cylinderGeometry args={[0.016, 0.016, 0.26, 12]} />
           </mesh>
           <mesh position={[-0.62, 1.04 + thermHeight / 2, 0]}>
-            <cylinderGeometry args={[0.008, 0.008, thermHeight, 8]} />
+            <cylinderGeometry args={[0.008, 0.008, thermHeight, 10]} />
             <meshStandardMaterial color="#ef4444" emissive="#dc2626" emissiveIntensity={0.35} />
           </mesh>
 
-          {/* Angled Liebig Condenser with cooling water jacket */}
+          {/* Angled Liebig Condenser with Frosted Ends, Blue Keck Clips & Translucent Silicone Hoses */}
           <group position={[0.0, 0.72, 0]} rotation={[0, 0, -0.35]}>
-            <mesh rotation={[0, 0, Math.PI / 2]} material={glassMat} renderOrder={3}>
-              <cylinderGeometry args={[0.028, 0.028, 1.24, 14, 1, true]} />
+            <mesh rotation={[0, 0, Math.PI / 2]} material={mats.glass} renderOrder={3}>
+              <cylinderGeometry args={[0.028, 0.028, 1.24, 18, 1, true]} />
             </mesh>
-            <mesh rotation={[0, 0, Math.PI / 2]} material={glassMat} renderOrder={4}>
-              <cylinderGeometry args={[0.068, 0.068, 0.78, 18, 1, true]} />
+            <mesh position={[-0.55, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.frostedGlass} renderOrder={5}>
+              <cylinderGeometry args={[0.034, 0.036, 0.09, 18]} />
+            </mesh>
+            <mesh position={[0.55, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.frostedGlass} renderOrder={5}>
+              <cylinderGeometry args={[0.036, 0.034, 0.09, 18]} />
+            </mesh>
+            <mesh position={[-0.54, 0, 0]} rotation={[0, Math.PI / 2, 0]} material={mats.keckBlue}>
+              <torusGeometry args={[0.042, 0.009, 8, 18, Math.PI * 1.4]} />
+            </mesh>
+            <mesh rotation={[0, 0, Math.PI / 2]} material={mats.glass} renderOrder={4}>
+              <cylinderGeometry args={[0.068, 0.068, 0.78, 24, 1, true]} />
             </mesh>
             <mesh rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.058, 0.058, 0.76, 16]} />
-              <meshStandardMaterial color="#38bdf8" transparent opacity={0.24} depthWrite={false} />
+              <cylinderGeometry args={[0.058, 0.058, 0.76, 18]} />
+              <meshStandardMaterial color="#bae6fd" transparent opacity={0.22} depthWrite={false} />
             </mesh>
-            {/* Condensing vapor mist inside inner tube when boiling */}
             {distillingActive && (
               <mesh rotation={[0, 0, Math.PI / 2]}>
-                <cylinderGeometry args={[0.02, 0.02, 1.1, 12]} />
+                <cylinderGeometry args={[0.02, 0.02, 1.1, 14]} />
                 <meshStandardMaterial color="#e0f2fe" transparent opacity={0.55} />
               </mesh>
             )}
           </group>
 
-          {/* Dripping distillate droplet entering receiving flask */}
+          {/* Silicone Cooling Water Supply & Drain Hoses */}
+          <mesh geometry={geos.coolingHoseIn}>
+            <meshStandardMaterial color="#93c5fd" transparent opacity={0.55} roughness={0.4} />
+          </mesh>
+          <mesh geometry={geos.coolingHoseOut}>
+            <meshStandardMaterial color="#93c5fd" transparent opacity={0.55} roughness={0.4} />
+          </mesh>
+
+          {/* Dripping Distillate Droplet */}
           <mesh ref={distillDropRef} position={[0.62, 0.50, 0]}>
-            <sphereGeometry args={[0.024, 10, 10]} />
+            <sphereGeometry args={[0.022, 12, 12]} />
             <meshStandardMaterial color={visual.distillateColor || '#e0f2fe'} transparent opacity={0.9} />
           </mesh>
 
-          {/* Right Stand + Receiving Erlenmeyer Flask */}
-          <mesh position={[0.68, 0.03, 0]} material={darkMetalMat} castShadow receiveShadow>
-            <boxGeometry args={[0.45, 0.06, 0.38]} />
-          </mesh>
-          <mesh position={[0.66, 0.06, 0]} scale={0.68} geometry={erlenmeyerGeo} material={glassMat} renderOrder={4} />
+          {/* Right Cast-Iron Stand + Receiving Erlenmeyer Flask */}
+          <mesh position={[0.68, 0, 0]} geometry={geos.smallStandBase} material={mats.castIron} castShadow receiveShadow />
+          <mesh position={[0.66, 0.05, 0]} scale={0.68} geometry={geos.erlenmeyerGlass} material={mats.glass} renderOrder={4} castShadow />
           {(visual.distillateCollected || distillingActive) && (
-            <mesh position={[0.66, 0.16, 0]}>
-              <cylinderGeometry args={[0.13, 0.22, visual.distillateCollected ? 0.18 : 0.08, 18]} />
-              <meshStandardMaterial
+            <group position={[0.66, 0, 0]}>
+              <SloshingLiquidColumn
+                baseY={0.065}
+                height={visual.distillateCollected ? 0.18 : 0.08}
+                bottomRadius={0.215}
+                topRadius={0.135}
                 color={visual.distillateColor || '#e0f2fe'}
-                transparent
-                opacity={0.78}
+                opacity={0.42}
+                maxTilt={0.1}
+                isSoftwareGl={isSoftwareGl}
               />
-            </mesh>
+            </group>
           )}
 
           <group position={[-0.62, 0, 0]}>
@@ -1224,38 +1486,44 @@ export function EquipmentModel3D({
     case 'filtration_apparatus':
       return (
         <group>
-          <mesh position={[0, 0.03, 0]} material={darkMetalMat} castShadow receiveShadow>
-            <boxGeometry args={[0.52, 0.06, 0.38]} />
+          <mesh geometry={geos.standBase} scale={[0.92, 0.92, 0.95]} material={mats.castIron} castShadow receiveShadow />
+          <mesh position={[-0.18, 0.62, 0]} material={mats.stainless} castShadow>
+            <cylinderGeometry args={[0.019, 0.019, 1.18, 16]} />
           </mesh>
-          <mesh position={[-0.18, 0.62, 0]} material={metalMat}>
-            <cylinderGeometry args={[0.02, 0.02, 1.16, 12]} />
+          <BossheadClamp position={[-0.165, 0.76, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+          <mesh position={[-0.08, 0.76, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.stainless}>
+            <cylinderGeometry args={[0.012, 0.012, 0.16, 10]} />
           </mesh>
-          <mesh position={[0.02, 0.76, 0]} rotation={[Math.PI / 2, 0, 0]} material={metalMat}>
-            <torusGeometry args={[0.17, 0.014, 8, 22]} />
+          <mesh position={[0.02, 0.76, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.stainless}>
+            <torusGeometry args={[0.17, 0.014, 10, 28]} />
           </mesh>
-          {/* Funnel + Filter Paper */}
-          <mesh position={[0.02, 0.28, 0]} scale={0.78} geometry={funnelGeo} material={glassMat} renderOrder={4} />
+          {/* Double-Walled Funnel + Pleated Filter Paper */}
+          <mesh position={[0.02, 0.28, 0]} scale={0.78} geometry={geos.funnelGlass} material={mats.glass} renderOrder={4} castShadow />
           <mesh position={[0.02, 0.82, 0]} rotation={[Math.PI, 0, 0]}>
-            <coneGeometry args={[0.23, 0.26, 20, 1, true]} />
-            <meshStandardMaterial color="#f8fafc" side={THREE.DoubleSide} roughness={0.9} />
+            <coneGeometry args={[0.23, 0.26, 24, 1, true]} />
+            <meshStandardMaterial color="#f5f5f0" side={THREE.DoubleSide} roughness={0.92} />
           </mesh>
-          {/* Dripping filtrate drop */}
           <mesh ref={dropRef} position={[0.02, 0.45, 0]}>
-            <sphereGeometry args={[0.02, 10, 10]} />
+            <sphereGeometry args={[0.02, 12, 12]} />
             <meshStandardMaterial color={visual.solutionColor} transparent opacity={0.85} />
           </mesh>
-          {/* Receiving Beaker */}
-          <mesh position={[0.02, 0.26, 0]} material={glassMat} renderOrder={4}>
-            <cylinderGeometry args={[0.2, 0.2, 0.4, 22, 1, true]} />
-          </mesh>
+          {/* Receiving Borosilicate Beaker */}
+          <mesh position={[0.02, 0.06, 0]} scale={[0.58, 0.54, 0.58]} geometry={geos.beakerGlass} material={mats.glass} renderOrder={4} castShadow />
           {hasFluidVisual && (
-            <mesh position={[0.02, 0.16, 0]}>
-              <cylinderGeometry args={[0.185, 0.185, 0.18, 20]} />
-              <AnimatedSolutionMaterial
+            <group position={[0.02, 0, 0]}>
+              <SloshingLiquidColumn
+                baseY={0.075}
+                height={0.17}
+                bottomRadius={0.178}
+                topRadius={0.178}
                 color={visual.solutionColor}
-                opacity={Math.max(0.42, visual.solutionOpacity)}
+                opacity={Math.max(0.32, visual.solutionOpacity)}
+                isMixed={isMixed}
+                lastAddedTimestamp={lastAdded?.timestamp}
+                maxTilt={0.12}
+                isSoftwareGl={isSoftwareGl}
               />
-            </mesh>
+            </group>
           )}
           <group position={[0.02, 0, 0]}>
             <SolidChunksLayer
@@ -1263,6 +1531,7 @@ export function EquipmentModel3D({
               color={visual.solidColor}
               radius={0.1}
               baseY={0.75}
+              isSoftwareGl={isSoftwareGl}
             />
             <PouringStreamEffect
               timestamp={lastAdded?.timestamp}
@@ -1275,7 +1544,7 @@ export function EquipmentModel3D({
         </group>
       );
 
-    // 19. НАЙЧАИ ГАЗГУЗАР (Gas Delivery Tube with nozzle vapor/gas stream & ignition flame)
+    // 19. НАЙЧАИ ГАЗГУЗАР (Bent Borosilicate Gas Delivery Tube + Neoprene Rubber Stopper)
     case 'gas_delivery_tube': {
       const gasActive = Boolean(visual.emittedGas) || visual.hasVapor;
       const tipX = isDocked ? 0.58 : 0.52;
@@ -1284,34 +1553,29 @@ export function EquipmentModel3D({
         <group>
           {!isDocked && (
             <>
-              <mesh position={[0, 0.025, 0]} material={darkMetalMat} castShadow receiveShadow>
-                <boxGeometry args={[0.42, 0.05, 0.32]} />
+              <mesh geometry={geos.smallStandBase} material={mats.castIron} castShadow receiveShadow />
+              <mesh position={[-0.14, 0.4, 0]} material={mats.stainless} castShadow>
+                <cylinderGeometry args={[0.015, 0.015, 0.76, 14]} />
               </mesh>
-              <mesh position={[-0.14, 0.4, 0]} material={metalMat} castShadow>
-                <cylinderGeometry args={[0.016, 0.016, 0.76, 10]} />
+              <BossheadClamp position={[-0.125, 0.54, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+              <mesh position={[-0.08, 0.54, 0]} material={mats.rubber}>
+                <cylinderGeometry args={[0.068, 0.055, 0.1, 20]} />
               </mesh>
-              <mesh position={[-0.11, 0.54, 0]} material={darkMetalMat}>
-                <boxGeometry args={[0.09, 0.06, 0.06]} />
-              </mesh>
-              <mesh position={[-0.08, 0.54, 0]} material={rubberMat}>
-                <cylinderGeometry args={[0.068, 0.055, 0.1, 16]} />
-              </mesh>
-              <mesh geometry={gasTubeStandGeo} material={glassMat} renderOrder={4} />
+              <mesh geometry={geos.gasTubeStand} material={mats.glass} renderOrder={4} castShadow />
             </>
           )}
           {isDocked && (
             <>
-              <mesh position={[0, -0.02, 0]} material={rubberMat}>
-                <cylinderGeometry args={[0.095, 0.075, 0.13, 18]} />
+              <mesh position={[0, -0.02, 0]} material={mats.rubber} castShadow>
+                <cylinderGeometry args={[0.096, 0.074, 0.13, 22]} />
               </mesh>
-              <mesh geometry={gasTubeDockedGeo} material={glassMat} renderOrder={4} />
+              <mesh geometry={geos.gasTubeDocked} material={mats.glass} renderOrder={4} castShadow />
             </>
           )}
-          {/* Glass nozzle collar */}
-          <mesh position={[tipX, tipY, 0]} rotation={[0, Math.PI / 2, 0]} material={glassMat} renderOrder={5}>
-            <torusGeometry args={[0.024, 0.008, 8, 16]} />
+          {/* Beaded Nozzle Rim */}
+          <mesh position={[tipX, tipY, 0]} rotation={[0, Math.PI / 2, 0]} material={mats.glass} renderOrder={5}>
+            <torusGeometry args={[0.023, 0.007, 10, 18]} />
           </mesh>
-          {/* Emitted Gas Stream at Nozzle Tip */}
           <group position={[tipX, 0, 0]}>
             <RisingVapor
               active={gasActive}
@@ -1320,28 +1584,27 @@ export function EquipmentModel3D({
               spread={0.075}
             />
           </group>
-          {/* Lit Gas Flame at Nozzle Tip when Matchstick ignites flammable gas */}
           <AnimatedFlame
             active={Boolean(isIgnited && visual.hasFlame)}
             position={[tipX, tipY - 0.02, 0]}
             scale={0.92}
             primaryColor={visual.flameColor || '#fbbf24'}
-            innerColor="#fef08a"
+            innerColor={visual.flameInnerColor || '#fef08a'}
           />
         </group>
       );
     }
 
-    // 20. ГУГИРДЧӮБ (Matchstick — ignites gas / alcohol burner / flammable liquids)
+    // 20. ГУГИРДЧӮБ (Birch Wood Splint & Phosphorus Matchstick + Brass Clip Stand)
     case 'matchstick':
       return isDocked ? (
         <group>
           <group position={[0, 0.08, 0]} rotation={[0, 0, 0.52]}>
-            <mesh position={[0, 0, 0]} material={woodMat} castShadow>
-              <boxGeometry args={[0.028, 0.36, 0.028]} />
+            <mesh position={[0, 0, 0]} material={mats.wood} castShadow>
+              <boxGeometry args={[0.026, 0.36, 0.026]} />
             </mesh>
-            <mesh position={[-0.0, 0.19, 0]} material={phosphorusMat}>
-              <sphereGeometry args={[0.026, 12, 12]} />
+            <mesh position={[0, 0.19, 0]} material={mats.phosphorus}>
+              <capsuleGeometry args={[0.021, 0.016, 8, 12]} />
             </mesh>
             <AnimatedFlame
               active={isHeating || isIgnited}
@@ -1354,15 +1617,18 @@ export function EquipmentModel3D({
         </group>
       ) : (
         <group>
-          <mesh position={[0, 0.02, 0]} material={darkMetalMat} castShadow>
-            <cylinderGeometry args={[0.14, 0.16, 0.04, 18]} />
+          <mesh position={[0, 0.018, 0]} material={mats.brass} castShadow receiveShadow>
+            <cylinderGeometry args={[0.13, 0.15, 0.036, 24]} />
+          </mesh>
+          <mesh position={[0, 0.055, 0]} material={mats.stainless}>
+            <cylinderGeometry args={[0.024, 0.03, 0.045, 14]} />
           </mesh>
           <group position={[0.04, 0.2, 0]} rotation={[0, 0, -0.35]}>
-            <mesh material={woodMat} castShadow>
-              <boxGeometry args={[0.03, 0.38, 0.03]} />
+            <mesh material={mats.wood} castShadow>
+              <boxGeometry args={[0.028, 0.38, 0.028]} />
             </mesh>
-            <mesh position={[0, 0.2, 0]} material={phosphorusMat}>
-              <sphereGeometry args={[0.028, 12, 12]} />
+            <mesh position={[0, 0.2, 0]} material={mats.phosphorus}>
+              <capsuleGeometry args={[0.023, 0.018, 8, 12]} />
             </mesh>
             <AnimatedFlame
               active={isHeating || isIgnited}
@@ -1375,56 +1641,65 @@ export function EquipmentModel3D({
         </group>
       );
 
-    // 21. ВОРОНКАИ ҶУДОКУНӢ (Separatory Funnel with two-layer support & stopcock)
+    // 21. ВОРОНКАИ ҶУДОКУНӢ (Separatory Funnel with Two-Phase Liquid & PTFE Stopcock)
     case 'separatory_funnel':
       return (
         <group>
           {!isDocked && (
             <>
-              <mesh position={[0, 0.025, 0]} material={darkMetalMat} castShadow receiveShadow>
-                <boxGeometry args={[0.45, 0.05, 0.34]} />
+              <mesh geometry={geos.smallStandBase} material={mats.castIron} castShadow receiveShadow />
+              <mesh position={[-0.18, 0.56, 0]} material={mats.stainless} castShadow>
+                <cylinderGeometry args={[0.018, 0.018, 1.08, 14]} />
               </mesh>
-              <mesh position={[-0.18, 0.56, 0]} material={metalMat} castShadow>
-                <cylinderGeometry args={[0.018, 0.018, 1.08, 12]} />
+              <BossheadClamp position={[-0.165, 0.72, 0]} castIron={mats.castIron} stainless={mats.stainless} />
+              <mesh position={[-0.08, 0.72, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.stainless}>
+                <cylinderGeometry args={[0.012, 0.012, 0.18, 12]} />
               </mesh>
-              <mesh position={[-0.08, 0.72, 0]} rotation={[0, 0, Math.PI / 2]} material={metalMat}>
-                <cylinderGeometry args={[0.014, 0.014, 0.2, 10]} />
-              </mesh>
-              <mesh position={[0.04, 0.72, 0]} rotation={[Math.PI / 2, 0, 0]} material={metalMat}>
-                <torusGeometry args={[0.19, 0.014, 8, 24]} />
+              <mesh position={[0.04, 0.72, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.stainless}>
+                <torusGeometry args={[0.19, 0.014, 10, 28]} />
               </mesh>
             </>
           )}
           <group position={[0.04, 0.08, 0]}>
-            <mesh geometry={sepFunnelGeo} material={glassMat} renderOrder={4} castShadow />
-            {/* PTFE stopper */}
-            <mesh position={[0, 1.12, 0]}>
-              <cylinderGeometry args={[0.065, 0.055, 0.1, 14]} />
-              <meshStandardMaterial color="#f8fafc" roughness={0.35} />
+            <mesh geometry={geos.sepFunnelGlass} material={mats.glass} renderOrder={4} castShadow />
+            <mesh position={[0, 1.03, 0]} material={mats.frostedGlass} renderOrder={5}>
+              <cylinderGeometry args={[0.078, 0.078, 0.08, 22, 1, true]} />
             </mesh>
-            {/* Stopcock valve */}
-            <mesh position={[0, 0.28, 0]}>
-              <cylinderGeometry args={[0.028, 0.028, 0.07, 14]} />
-              <meshStandardMaterial color="#f8fafc" roughness={0.3} />
+            <mesh position={[0, 1.12, 0]} material={mats.ptfe} castShadow>
+              <cylinderGeometry args={[0.064, 0.054, 0.1, 18]} />
             </mesh>
-            <mesh position={[0, 0.28, 0.036]} rotation={[Math.PI / 2, 0, 0]}>
+            {/* PTFE Stopcock Valve */}
+            <mesh position={[0, 0.28, 0]} rotation={[0, 0, Math.PI / 2]} material={mats.ptfe}>
+              <cylinderGeometry args={[0.028, 0.028, 0.08, 16]} />
+            </mesh>
+            <mesh position={[0, 0.28, 0.042]} rotation={[Math.PI / 2, 0, 0]} material={mats.keckBlue}>
               <boxGeometry args={[0.11, 0.024, 0.02]} />
-              <meshStandardMaterial color="#0284c7" roughness={0.3} />
             </mesh>
-            {/* Lower & upper liquid layers inside bulb */}
             {hasFluidVisual && (
               <>
                 <mesh position={[0, 0.56, 0]}>
-                  <sphereGeometry args={[0.18, 18, 14, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55]} />
-                  <meshStandardMaterial color="#bae6fd" transparent opacity={0.55} />
-                </mesh>
-                <mesh position={[0, 0.66, 0]}>
-                  <cylinderGeometry args={[0.2, 0.21, 0.12, 20]} />
-                  <AnimatedSolutionMaterial
-                    color={visual.solutionColor}
-                    opacity={Math.max(0.5, visual.solutionOpacity)}
+                  <sphereGeometry args={[0.18, 22, 16, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55]} />
+                  <meshPhysicalMaterial
+                    color="#bae6fd"
+                    transparent
+                    opacity={0.45}
+                    roughness={0.04}
+                    clearcoat={1}
+                    ior={1.333}
                   />
                 </mesh>
+                <SloshingLiquidColumn
+                  baseY={0.6}
+                  height={0.12}
+                  bottomRadius={0.205}
+                  topRadius={0.195}
+                  color={visual.solutionColor}
+                  opacity={Math.max(0.45, visual.solutionOpacity)}
+                  isMixed={isMixed}
+                  lastAddedTimestamp={lastAdded?.timestamp}
+                  maxTilt={0.1}
+                  isSoftwareGl={isSoftwareGl}
+                />
               </>
             )}
             <PouringStreamEffect
@@ -1434,47 +1709,63 @@ export function EquipmentModel3D({
               mouthY={1.14}
               targetY={0.62}
             />
-            {/* Animated dripping droplet */}
             <mesh ref={sepDropRef} position={[0, 0.14, 0]}>
-              <sphereGeometry args={[0.018, 10, 10]} />
+              <sphereGeometry args={[0.018, 12, 12]} />
               <meshStandardMaterial color={visual.solutionColor} transparent opacity={0.85} />
             </mesh>
           </group>
         </group>
       );
 
-    // 22. ҲАММОМИ ОБӢ (Water Bath with live heater indicator & steam)
+    // 22. ҲАММОМИ ОБӢ (Brushed Stainless Laboratory Water Bath + PID Display)
     case 'water_bath':
       return (
         <group>
-          {/* Stainless housing */}
-          <mesh position={[0, 0.17, 0]} material={darkMetalMat} castShadow receiveShadow>
-            <cylinderGeometry args={[0.42, 0.45, 0.34, 28]} />
+          {/* Brushed Stainless Cylindrical Body + Thermal Rim */}
+          <mesh position={[0, 0.165, 0]} material={mats.stainless} castShadow receiveShadow>
+            <cylinderGeometry args={[0.42, 0.44, 0.33, 36]} />
           </mesh>
-          {/* Top stainless rim */}
-          <mesh position={[0, 0.345, 0]} rotation={[Math.PI / 2, 0, 0]} material={metalMat}>
-            <torusGeometry args={[0.39, 0.032, 12, 28]} />
+          <mesh position={[0, 0.01, 0]} material={mats.rubber}>
+            <cylinderGeometry args={[0.445, 0.445, 0.02, 32]} />
           </mesh>
-          {/* Warm water surface */}
+          <mesh position={[0, 0.338, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.castIron}>
+            <torusGeometry args={[0.395, 0.028, 14, 36]} />
+          </mesh>
+          {/* Concentric Stainless Cover Ring */}
+          <mesh position={[0, 0.335, 0]} rotation={[Math.PI / 2, 0, 0]} material={mats.stainless}>
+            <torusGeometry args={[0.26, 0.012, 10, 32]} />
+          </mesh>
+          {/* Heated Water Reservoir */}
           <mesh position={[0, 0.31, 0]}>
-            <cylinderGeometry args={[0.36, 0.36, 0.05, 26]} />
-            <meshStandardMaterial
+            <cylinderGeometry args={[0.365, 0.365, 0.045, 32]} />
+            <meshPhysicalMaterial
               color={isHeating || temperatureC >= 50 ? '#38bdf8' : '#0284c7'}
               transparent
-              opacity={0.55}
-              roughness={0.15}
+              opacity={0.58}
+              roughness={0.08}
+              transmission={isSoftwareGl ? 0 : 0.45}
             />
           </mesh>
-          {/* Front control dial & indicator LED */}
-          <mesh position={[0, 0.16, 0.44]} material={metalMat} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.045, 0.045, 0.04, 16]} />
+          {/* Sloped Front PID Controller Console */}
+          <mesh position={[0, 0.15, 0.42]} rotation={[-0.25, 0, 0]} material={mats.castIron} castShadow>
+            <boxGeometry args={[0.34, 0.16, 0.08]} />
           </mesh>
-          <mesh position={[0.14, 0.16, 0.435]}>
-            <sphereGeometry args={[0.022, 12, 12]} />
+          {waterBathTex && (
+            <mesh position={[-0.04, 0.16, 0.46]} rotation={[-0.25, 0, 0]}>
+              <planeGeometry args={[0.17, 0.075]} />
+              <meshBasicMaterial map={waterBathTex} />
+            </mesh>
+          )}
+          {/* Thermostat Dial + Status Indicator LED */}
+          <mesh position={[0.1, 0.155, 0.46]} rotation={[Math.PI / 2 - 0.25, 0, 0]} material={mats.stainless}>
+            <cylinderGeometry args={[0.028, 0.032, 0.03, 18]} />
+          </mesh>
+          <mesh position={[0.1, 0.205, 0.448]}>
+            <sphereGeometry args={[0.014, 12, 12]} />
             <meshStandardMaterial
               color={isHeating ? '#f59e0b' : '#22c55e'}
               emissive={isHeating ? '#f59e0b' : '#16a34a'}
-              emissiveIntensity={isHeating ? 1.4 : 0.4}
+              emissiveIntensity={isHeating ? 1.5 : 0.4}
             />
           </mesh>
           <RisingVapor

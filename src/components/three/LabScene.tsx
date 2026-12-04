@@ -12,6 +12,7 @@ import {
 } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { EQUIPMENT_MAP } from '../../data/equipment';
 import { evaluateReaction } from '../../engine/reactionEngine';
 import { AppSettings, BenchItem } from '../../types/lab';
@@ -22,10 +23,20 @@ import {
   resolveLinkedVessel,
 } from '../../utils/labDocking';
 import { EquipmentModel3D } from './EquipmentModels';
+import { getLabGeometryPack } from './labGeometries';
+import { createReagentLabelTexture, getLabMaterialPack } from './labMaterials';
+
+let rectAreaLightInitialized = false;
+export function ensureRectAreaLights() {
+  if (!rectAreaLightInitialized) {
+    RectAreaLightUniformsLib.init();
+    rectAreaLightInitialized = true;
+  }
+}
 
 export type CameraPreset = 'default' | 'top' | 'closeup' | 'side';
 
-class CanvasErrorBoundary extends Component<
+export class CanvasErrorBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
   { hasError: boolean }
 > {
@@ -42,7 +53,7 @@ class CanvasErrorBoundary extends Component<
   }
 }
 
-function StudioEnvironment() {
+export function StudioEnvironment() {
   const { gl, scene } = useThree();
 
   useEffect(() => {
@@ -50,7 +61,7 @@ function StudioEnvironment() {
     const roomEnv = new RoomEnvironment();
     const renderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
     scene.environment = renderTarget.texture;
-    scene.environmentIntensity = 0.55;
+    scene.environmentIntensity = 0.72;
 
     return () => {
       scene.environment = null;
@@ -63,7 +74,7 @@ function StudioEnvironment() {
   return null;
 }
 
-function detectSoftwareGl(): boolean {
+export function detectSoftwareGl(): boolean {
   if (typeof document === 'undefined') return false;
   try {
     const gl = document.createElement('canvas').getContext('webgl2');
@@ -78,178 +89,170 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-function LabBenchEnvironment({ shadowsEnabled }: { shadowsEnabled: boolean }) {
-  const { benchGridTex, backsplashTex } = useMemo(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      // High-contrast laboratory ceramic-slate epoxy surface
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(0, 0, 512, 512);
+const SHELF_BOTTLES: {
+  x: number;
+  formula: string;
+  subtitle: string;
+  band: string;
+  amber: boolean;
+  capColor: string;
+  liquidColor: string;
+}[] = [
+  { x: -3.1, formula: 'H₂SO₄', subtitle: '98% p.a.', band: '#dc2626', amber: false, capColor: '#dc2626', liquidColor: '#f1f5f9' },
+  { x: -2.4, formula: 'C₂H₅OH', subtitle: '96% EtOH', band: '#2563eb', amber: true, capColor: '#1d4ed8', liquidColor: '#fef3c7' },
+  { x: -1.7, formula: 'CH₃COOH', subtitle: 'Glacial', band: '#d97706', amber: false, capColor: '#1d4ed8', liquidColor: '#e2e8f0' },
+  { x: 1.7, formula: 'CuSO₄', subtitle: '0.5M aq', band: '#0284c7', amber: false, capColor: '#1d4ed8', liquidColor: '#0284c7' },
+  { x: 2.4, formula: 'AgNO₃', subtitle: '0.1M aq', band: '#b45309', amber: true, capColor: '#1e293b', liquidColor: '#fef9c3' },
+  { x: 3.1, formula: 'NaOH', subtitle: '1.0M aq', band: '#0d9488', amber: false, capColor: '#1d4ed8', liquidColor: '#f8fafc' },
+];
 
-      // Subtle inner tile gradient
-      const grad = ctx.createRadialGradient(256, 256, 30, 256, 256, 340);
-      grad.addColorStop(0, 'rgba(148, 163, 184, 0.14)');
-      grad.addColorStop(1, 'rgba(15, 23, 42, 0.18)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 512, 512);
+export function LabBenchEnvironment({
+  shadowsEnabled,
+  isSoftwareGl,
+}: {
+  shadowsEnabled: boolean;
+  isSoftwareGl: boolean;
+}) {
+  const mats = useMemo(() => getLabMaterialPack(isSoftwareGl), [isSoftwareGl]);
+  const geos = useMemo(() => getLabGeometryPack(), []);
 
-      // Crisp measurement grid
-      ctx.strokeStyle = 'rgba(203, 213, 225, 0.22)';
-      ctx.lineWidth = 1.5;
-      for (let i = 0; i <= 512; i += 64) {
-        ctx.beginPath();
-        ctx.moveTo(i, 0);
-        ctx.lineTo(i, 512);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(0, i);
-        ctx.lineTo(512, i);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(1.5, 1.5, 509, 509);
-    }
-    const benchTex = new THREE.CanvasTexture(canvas);
-    benchTex.wrapS = THREE.RepeatWrapping;
-    benchTex.wrapT = THREE.RepeatWrapping;
-    benchTex.repeat.set(5, 3);
-    benchTex.colorSpace = THREE.SRGBColorSpace;
-
-    // Backsplash laboratory tile texture
-    const backCanvas = document.createElement('canvas');
-    backCanvas.width = 512;
-    backCanvas.height = 256;
-    const bctx = backCanvas.getContext('2d');
-    if (bctx) {
-      bctx.fillStyle = '#1e293b';
-      bctx.fillRect(0, 0, 512, 256);
-      bctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
-      bctx.lineWidth = 2;
-      for (let x = 0; x <= 512; x += 64) {
-        bctx.beginPath();
-        bctx.moveTo(x, 0);
-        bctx.lineTo(x, 256);
-        bctx.stroke();
-      }
-      for (let y = 0; y <= 256; y += 64) {
-        bctx.beginPath();
-        bctx.moveTo(0, y);
-        bctx.lineTo(512, y);
-        bctx.stroke();
-      }
-    }
-    const backTex = new THREE.CanvasTexture(backCanvas);
-    backTex.wrapS = THREE.RepeatWrapping;
-    backTex.wrapT = THREE.RepeatWrapping;
-    backTex.repeat.set(5, 1);
-    backTex.colorSpace = THREE.SRGBColorSpace;
-
-    return { benchGridTex: benchTex, backsplashTex: backTex };
-  }, []);
+  const labelTextures = useMemo(
+    () => SHELF_BOTTLES.map((b) => createReagentLabelTexture(b.formula, b.subtitle, b.band)),
+    [],
+  );
 
   useEffect(() => {
     return () => {
-      benchGridTex.dispose();
-      backsplashTex.dispose();
+      labelTextures.forEach((tex) => tex.dispose());
     };
-  }, [benchGridTex, backsplashTex]);
+  }, [labelTextures]);
 
   return (
     <group>
-      {/* Main Epoxy Lab Bench Top (Bright, crisp surface) */}
-      <mesh position={[0, -0.08, 0]} receiveShadow={shadowsEnabled}>
+      {/* Main Phenolic Resin Laboratory Benchtop (Trespa Slate) */}
+      <mesh position={[0, -0.08, 0]} material={mats.benchResin} receiveShadow={shadowsEnabled}>
         <boxGeometry args={[9.6, 0.16, 5.2]} />
-        <meshStandardMaterial map={benchGridTex} roughness={0.38} metalness={0.14} />
       </mesh>
-      {/* Bright Brushed Aluminum Front Edge & Side Trim */}
-      <mesh position={[0, -0.08, 2.615]}>
-        <boxGeometry args={[9.64, 0.165, 0.05]} />
-        <meshStandardMaterial color="#94a3b8" metalness={0.72} roughness={0.28} />
+      {/* Brushed Stainless Drip Rail & Side Trims */}
+      <mesh position={[0, -0.08, 2.615]} material={mats.stainless} receiveShadow={shadowsEnabled}>
+        <boxGeometry args={[9.64, 0.164, 0.045]} />
       </mesh>
-      <mesh position={[0, 0.002, 2.605]}>
-        <boxGeometry args={[9.62, 0.015, 0.03]} />
-        <meshStandardMaterial color="#38bdf8" emissive="#0284c7" emissiveIntensity={0.45} />
+      <mesh position={[-4.81, -0.08, 0]} material={mats.stainless}>
+        <boxGeometry args={[0.04, 0.164, 5.22]} />
       </mesh>
-      <mesh position={[-4.81, -0.08, 0]}>
-        <boxGeometry args={[0.04, 0.165, 5.22]} />
-        <meshStandardMaterial color="#64748b" metalness={0.65} roughness={0.32} />
-      </mesh>
-      <mesh position={[4.81, -0.08, 0]}>
-        <boxGeometry args={[0.04, 0.165, 5.22]} />
-        <meshStandardMaterial color="#64748b" metalness={0.65} roughness={0.32} />
+      <mesh position={[4.81, -0.08, 0]} material={mats.stainless}>
+        <boxGeometry args={[0.04, 0.164, 5.22]} />
       </mesh>
 
-      {/* Under-table Structural Apron & Drawers */}
-      <mesh position={[0, -0.28, 0]}>
+      {/* Under-Bench Steel Laboratory Cabinetry & Drawers */}
+      <mesh position={[0, -0.28, 0]} material={mats.castIron}>
         <boxGeometry args={[9.1, 0.24, 4.75]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.5} metalness={0.35} />
       </mesh>
       {[-3.0, -1.0, 1.0, 3.0].map((dx) => (
         <group key={dx} position={[dx, -0.28, 2.385]}>
-          <mesh>
+          <mesh material={mats.castIron}>
             <boxGeometry args={[1.7, 0.16, 0.03]} />
-            <meshStandardMaterial color="#334155" roughness={0.45} metalness={0.3} />
           </mesh>
-          <mesh position={[0, 0, 0.025]}>
-            <boxGeometry args={[0.38, 0.024, 0.025]} />
-            <meshStandardMaterial color="#cbd5e1" metalness={0.8} roughness={0.2} />
+          <mesh position={[0, 0, 0.025]} material={mats.stainless}>
+            <boxGeometry args={[0.42, 0.022, 0.022]} />
           </mesh>
         </group>
       ))}
 
-      {/* 4 Sturdy Steel Table Legs */}
+      {/* 4 Brushed Steel Frame Legs */}
       {[
         [-4.4, -0.96, 2.25],
         [4.4, -0.96, 2.25],
         [-4.4, -0.96, -2.25],
         [4.4, -0.96, -2.25],
       ].map(([lx, ly, lz], idx) => (
-        <mesh key={idx} position={[lx, ly, lz]}>
+        <mesh key={idx} position={[lx, ly, lz]} material={mats.stainless}>
           <boxGeometry args={[0.16, 1.36, 0.16]} />
-          <meshStandardMaterial color="#475569" metalness={0.75} roughness={0.32} />
         </mesh>
       ))}
 
-      {/* Laboratory Floor underneath table */}
-      <mesh position={[0, -1.65, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow={shadowsEnabled}>
+      {/* Laboratory Tiled Floor */}
+      <mesh
+        position={[0, -1.65, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        material={mats.labFloorTile}
+        receiveShadow={shadowsEnabled}
+      >
         <planeGeometry args={[24, 24]} />
-        <meshStandardMaterial color="#0f172a" roughness={0.75} metalness={0.1} />
       </mesh>
 
-      {/* Lab Tiled Backsplash & Reagent Shelf */}
-      <mesh position={[0, 0.9, -2.56]} receiveShadow={shadowsEnabled}>
-        <boxGeometry args={[9.6, 1.96, 0.14]} />
-        <meshStandardMaterial map={backsplashTex} roughness={0.55} metalness={0.12} />
+      {/* Satin Architectural Ceramic Tile Backsplash Wall */}
+      <mesh position={[0, 1.05, -2.56]} material={mats.backsplashTile} receiveShadow={shadowsEnabled}>
+        <boxGeometry args={[9.6, 2.26, 0.14]} />
       </mesh>
-      <mesh position={[0, 1.48, -2.28]}>
-        <boxGeometry args={[9.3, 0.06, 0.44]} />
-        <meshStandardMaterial color="#475569" roughness={0.35} metalness={0.45} />
+      {/* Stainless Backsplash Top & Cove Curb */}
+      <mesh position={[0, 0.025, -2.47]} material={mats.stainless} receiveShadow={shadowsEnabled}>
+        <boxGeometry args={[9.6, 0.05, 0.06]} />
+      </mesh>
+      <mesh position={[0, 2.18, -2.54]} material={mats.stainless}>
+        <boxGeometry args={[9.64, 0.04, 0.18]} />
+      </mesh>
+
+      {/* Reagent Shelf & Brackets */}
+      <mesh position={[0, 1.48, -2.28]} material={mats.benchResin} castShadow receiveShadow>
+        <boxGeometry args={[9.3, 0.055, 0.44]} />
+      </mesh>
+      <mesh position={[0, 1.48, -2.055]} material={mats.stainless}>
+        <boxGeometry args={[9.3, 0.058, 0.02]} />
       </mesh>
       {[-3.4, 0, 3.4].map((bx) => (
-        <mesh key={bx} position={[bx, 1.36, -2.38]}>
-          <boxGeometry args={[0.08, 0.18, 0.26]} />
-          <meshStandardMaterial color="#64748b" metalness={0.7} roughness={0.3} />
+        <mesh key={bx} position={[bx, 1.36, -2.38]} material={mats.stainless}>
+          <boxGeometry args={[0.07, 0.18, 0.28]} />
         </mesh>
       ))}
+      {/* Warm Architectural Under-Shelf LED Diffuser Strip */}
+      <mesh position={[0, 1.448, -2.36]}>
+        <boxGeometry args={[8.8, 0.012, 0.035]} />
+        <meshBasicMaterial color="#fff8e7" />
+      </mesh>
 
-      {/* Overhead Laboratory Light Fixture */}
-      <mesh position={[0, 2.9, -0.4]}>
-        <boxGeometry args={[8.8, 0.08, 0.6]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.45} metalness={0.55} />
-      </mesh>
-      <mesh position={[0, 2.85, -0.4]}>
-        <boxGeometry args={[7.4, 0.025, 0.2]} />
-        <meshBasicMaterial color="#e0f2fe" />
-      </mesh>
+      {/* Realistic GL45 Borosilicate & Amber Reagent Bottles on Back Shelf */}
+      {SHELF_BOTTLES.map((b, idx) => (
+        <group key={b.formula} position={[b.x, 1.508, -2.24]}>
+          <mesh
+            geometry={geos.reagentBottleGlass}
+            material={b.amber ? mats.amberGlass : mats.glass}
+            castShadow={shadowsEnabled}
+          />
+          <mesh position={[0, 0.14, 0]}>
+            <cylinderGeometry args={[0.142, 0.142, 0.22, 20]} />
+            <meshStandardMaterial color={b.liquidColor} transparent opacity={b.amber ? 0.35 : 0.72} roughness={0.15} />
+          </mesh>
+          {/* Ribbed GL45 Screw Cap */}
+          <mesh position={[0, 0.455, 0]}>
+            <cylinderGeometry args={[0.08, 0.08, 0.065, 18]} />
+            <meshStandardMaterial color={b.capColor} roughness={0.42} />
+          </mesh>
+          {/* Front Chemical Label */}
+          <mesh position={[0, 0.17, 0]} renderOrder={5}>
+            <cylinderGeometry args={[0.163, 0.163, 0.15, 20, 1, true, -0.65, 1.3]} />
+            <meshStandardMaterial map={labelTextures[idx]} roughness={0.65} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Overhead Architectural Studio Light Fixtures */}
+      {[-2.2, 2.2].map((lx) => (
+        <group key={lx} position={[lx, 3.28, 0.6]}>
+          <mesh material={mats.castIron}>
+            <boxGeometry args={[3.4, 0.08, 0.9]} />
+          </mesh>
+          <mesh position={[0, -0.042, 0]}>
+            <planeGeometry args={[3.2, 0.76]} />
+            <meshBasicMaterial color="#fffdf8" side={THREE.DoubleSide} />
+          </mesh>
+        </group>
+      ))}
     </group>
   );
 }
 
-function SpriteLabel3D({
+export function SpriteLabel3D({
   text,
   tempText,
 }: {
@@ -641,18 +644,24 @@ export function LabScene({
       antialias: !isSoftwareGl,
       powerPreference: 'high-performance' as const,
       toneMapping: THREE.ACESFilmicToneMapping,
-      toneMappingExposure: 1.08,
+      toneMappingExposure: 1.04,
     }),
     [isSoftwareGl],
   );
   const orbitTarget = useMemo<[number, number, number]>(() => [0, 0.45, 0], []);
 
-  const handleCreated = useCallback(({ gl }: { gl: THREE.WebGLRenderer }) => {
-    gl.domElement.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      setWebglError(true);
-    });
-  }, []);
+  const handleCreated = useCallback(
+    ({ gl }: { gl: THREE.WebGLRenderer }) => {
+      if (!isSoftwareGl) {
+        ensureRectAreaLights();
+      }
+      gl.domElement.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        setWebglError(true);
+      });
+    },
+    [isSoftwareGl],
+  );
 
   const handlePointerMissed = useCallback(() => {
     onSelect(null);
@@ -690,29 +699,56 @@ export function LabScene({
             onCreated={handleCreated}
             onPointerMissed={handlePointerMissed}
           >
-          <color attach="background" args={['#0d131f']} />
-          <fog attach="fog" args={['#0d131f', 11, 26]} />
+          <color attach="background" args={['#1a212b']} />
+          <fog attach="fog" args={['#1a212b', 11, 26]} />
 
-          {/* Studio Lighting Rig */}
-          <hemisphereLight args={['#e0f2fe', '#1e293b', 0.95]} />
+          {/* Architectural Daylight & Studio Softbox Rig */}
+          <hemisphereLight args={['#f4f8ff', '#262e3a', 0.9]} />
           <directionalLight
-            position={[4, 7, 5]}
-            intensity={2.05}
-            color="#fff7ed"
+            position={[4.2, 7.2, 5.2]}
+            intensity={2.15}
+            color="#fffcf5"
             castShadow={!isSoftwareGl && settings.shadowsEnabled}
-            shadow-mapSize-width={1024}
-            shadow-mapSize-height={1024}
+            shadow-mapSize-width={isSoftwareGl ? 1024 : 2048}
+            shadow-mapSize-height={isSoftwareGl ? 1024 : 2048}
             shadow-camera-left={-5}
             shadow-camera-right={5}
             shadow-camera-top={4}
             shadow-camera-bottom={-4}
-            shadow-bias={-0.0005}
+            shadow-bias={-0.0004}
+            shadow-normalBias={0.02}
           />
-          <directionalLight position={[-4, 4, -3]} intensity={0.95} color="#7dd3fc" />
+          <directionalLight position={[-4.5, 4.2, -2.5]} intensity={0.95} color="#dbeafe" />
+          {/* Warm architectural wash lighting the tiled backsplash behind clear glassware */}
+          <pointLight position={[0, 1.38, -2.1]} intensity={0.75} distance={6.5} color="#fff6e5" />
+
+          {!isSoftwareGl && (
+            <>
+              <rectAreaLight
+                position={[-2.2, 3.2, 0.6]}
+                rotation={[Math.PI / 2, 0, 0]}
+                width={3.2}
+                height={0.8}
+                intensity={3.6}
+                color="#fffaf0"
+              />
+              <rectAreaLight
+                position={[2.2, 3.2, 0.6]}
+                rotation={[Math.PI / 2, 0, 0]}
+                width={3.2}
+                height={0.8}
+                intensity={3.4}
+                color="#f0f7ff"
+              />
+            </>
+          )}
 
           <StudioEnvironment />
 
-          <LabBenchEnvironment shadowsEnabled={!isSoftwareGl && settings.shadowsEnabled} />
+          <LabBenchEnvironment
+            shadowsEnabled={!isSoftwareGl && settings.shadowsEnabled}
+            isSoftwareGl={isSoftwareGl}
+          />
 
           {/* Invisible drag plane on bench surface y = 0 */}
           <mesh
