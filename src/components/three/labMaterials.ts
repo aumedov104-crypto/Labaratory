@@ -113,27 +113,27 @@ export function getLabMaterialPack(isSoftwareGl: boolean): LabMaterialPack {
   const existing = packCache.get(isSoftwareGl);
   if (existing) return existing;
 
-  // 1. Phenolic Resin Benchtop (dark slate chemical-resistant Trespa surface)
+  // 1. Open Bright Light-Quartz Phenolic Laboratory Benchtop (clean satin alabaster/slate)
   const resinMaps = buildSurfacePbrMaps(
     256,
     4,
     2.5,
     (u, v, px, py) => {
       const fine = hash2d(px, py, 1.3);
-      const grain = Math.sin(u * Math.PI * 14) * Math.cos(v * Math.PI * 10) * 0.04;
-      const speck = fine > 0.94 ? 10 : fine < 0.06 ? -5 : (fine - 0.5) * 4;
-      const base = 31 + grain * 18 + speck;
-      // Faint subtle lab module grid hairlines
+      const grain = Math.sin(u * Math.PI * 14) * Math.cos(v * Math.PI * 10) * 0.03;
+      const speck = fine > 0.93 ? -10 : fine < 0.07 ? 6 : (fine - 0.5) * 5;
+      const base = 224 + grain * 12 + speck;
+      // Subtle architectural module hairline
       const onLine = px % 128 < 2 || py % 128 < 2;
       return {
-        r: onLine ? base + 8 : base,
-        g: onLine ? base + 12 : base + 4,
-        b: onLine ? base + 18 : base + 10,
-        rough: onLine ? 0.52 : 0.36 + fine * 0.08,
-        height: (onLine ? -0.18 : fine * 0.14) + grain,
+        r: onLine ? base - 14 : base,
+        g: onLine ? base - 10 : base + 4,
+        b: onLine ? base - 6 : base + 8,
+        rough: onLine ? 0.54 : 0.34 + fine * 0.08,
+        height: (onLine ? -0.14 : fine * 0.12) + grain,
       };
     },
-    1.2,
+    1.0,
   );
 
   // 2. Architectural Satin Ceramic Wall Tiles (neutral bright alabaster behind glassware)
@@ -164,7 +164,7 @@ export function getLabMaterialPack(isSoftwareGl: boolean): LabMaterialPack {
     2.4,
   );
 
-  // 3. Laboratory Floor Tiles
+  // 3. Bright Daylight Laboratory Floor Tiles
   const floorMaps = buildSurfacePbrMaps(
     256,
     12,
@@ -172,11 +172,11 @@ export function getLabMaterialPack(isSoftwareGl: boolean): LabMaterialPack {
     (_u, _v, px, py) => {
       const isJoint = px % 128 < 3 || py % 128 < 3;
       const n = hash2d(px, py, 9.1);
-      if (isJoint) return { r: 28, g: 34, b: 44, rough: 0.85, height: 0.1 };
-      const c = 46 + (n - 0.5) * 9;
-      return { r: c, g: c + 4, b: c + 10, rough: 0.52 + n * 0.12, height: 0.8 + n * 0.1 };
+      if (isJoint) return { r: 168, g: 178, b: 192, rough: 0.8, height: 0.1 };
+      const c = 204 + (n - 0.5) * 9;
+      return { r: c, g: c + 4, b: c + 8, rough: 0.44 + n * 0.1, height: 0.8 + n * 0.1 };
     },
-    1.5,
+    1.2,
   );
 
   // 4. Brushed Stainless Steel
@@ -484,7 +484,7 @@ export function getLabMaterialPack(isSoftwareGl: boolean): LabMaterialPack {
 }
 
 /**
- * Crisp white ceramic-enamel graduation markings for Pyrex/Boro 3.3 glassware.
+ * Crisp blue-slate ceramic-enamel graduation markings for Pyrex/Duran Boro 3.3 glassware.
  */
 export function createGraduationTexture(maxValue = 250): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -493,8 +493,8 @@ export function createGraduationTexture(maxValue = 250): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, 256, 512);
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.92)';
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
     ctx.font = 'bold 26px "IBM Plex Mono", monospace';
     for (let i = 1; i <= 5; i++) {
       const y = 450 - i * 74;
@@ -515,7 +515,7 @@ export function createGraduationTexture(maxValue = 250): THREE.CanvasTexture {
     ctx.font = 'bold 20px sans-serif';
     ctx.fillText(`${maxValue} ml`, 54, 44);
     ctx.font = '600 15px sans-serif';
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.75)';
+    ctx.fillStyle = 'rgba(30, 58, 138, 0.78)';
     ctx.fillText('BORO 3.3', 54, 68);
   }
   const tex = new THREE.CanvasTexture(canvas);

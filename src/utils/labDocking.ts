@@ -138,11 +138,11 @@ export function resolveDockingTransform(
   if (pType === 'retort_stand') {
     let localOffset: [number, number, number] = [0.16 * pScale, 0.36 * pScale, 0];
     if (cType === 'test_tube') {
-      localOffset = [0.05 * pScale, 0.22 * pScale, 0];
+      localOffset = [0.05 * pScale, 0.28 * pScale, 0];
     } else if (cType === 'round_bottom_flask') {
-      localOffset = [0.18 * pScale, 0.44 * pScale, 0];
+      localOffset = [0.18 * pScale, 0.46 * pScale, 0];
     } else if (cType === 'erlenmeyer_flask' || cType === 'volumetric_flask' || cType === 'beaker') {
-      localOffset = [0.18 * pScale, 0.34 * pScale, 0];
+      localOffset = [0.18 * pScale, 0.46 * pScale, 0];
     } else if (cType === 'burette' || cType === 'separatory_funnel' || cType === 'pipette' || cType === 'funnel') {
       localOffset = [0.16 * pScale, 0.14 * pScale, 0];
     } else if (cType === 'condenser') {
@@ -213,13 +213,13 @@ export function resolveDockingTransform(
     };
   }
 
-  // 6. Alcohol Burner underneath elevated vessel or snugly beside bench vessel (Спиртовка)
+  // 6. Alcohol Burner underneath elevated vessel or neatly on left beside bench vessel (clear of right-hand gas tube)
   if (cType === 'alcohol_burner') {
     const isElevated = pPos[1] >= 0.2;
     return {
       position: isElevated
         ? [pPos[0], 0, pPos[2]]
-        : [pPos[0] + 0.54 * pScale, 0, pPos[2] + 0.02],
+        : [pPos[0] - 0.52 * pScale, 0, pPos[2] + 0.08],
       rotationY: item.rotationY,
       isDocked: true,
       dockedToId: parent.instanceId,

@@ -207,6 +207,15 @@ export function VideoLessonsPage({
   const progressPct =
     lesson.durationSec > 0 ? Math.min(100, (currentTime / lesson.durationSec) * 100) : 0;
 
+  const hydrocarbonCount = useMemo(
+    () => VIDEO_LESSONS.filter((l) => l.category === 'Карбогидрогенҳо').length,
+    [],
+  );
+  const functionalCount = useMemo(
+    () => VIDEO_LESSONS.filter((l) => l.category === 'Гурӯҳҳои функсионалӣ').length,
+    [],
+  );
+
   const renderLessonSidebarList = () => (
     <div className="flex h-full flex-col">
       <div className="border-b border-slate-800 p-3">
@@ -226,10 +235,10 @@ export function VideoLessonsPage({
               title={cat}
             >
               {cat === 'Ҳама'
-                ? 'Ҳама (14)'
+                ? `Ҳама (${VIDEO_LESSONS.length})`
                 : cat === 'Карбогидрогенҳо'
-                  ? 'Карбог. (6)'
-                  : 'Функс. (8)'}
+                  ? `Карбог. (${hydrocarbonCount})`
+                  : `Функс. (${functionalCount})`}
             </button>
           ))}
         </div>
@@ -566,6 +575,71 @@ export function VideoLessonsPage({
             <div className="mt-2 rounded-md border border-slate-800 bg-[#0B0E14] px-2.5 py-2 font-mono text-xs text-amber-300">
               {lesson.firstHalogenEquation}
             </div>
+          </div>
+        </section>
+
+        {/* Full Written Step-by-Step Text Explanation Below Experiment */}
+        <section className="rounded-xl border border-slate-800 bg-[#101520] p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+            <div>
+              <h2 className="font-display text-base font-bold text-slate-100">
+                Шарҳи пурраи рафти таҷриба (матни таълимӣ)
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Тартиби пурраи синтез, мушоҳидаҳои физикӣ, исботи илмӣ ва ҳосилшавии галогени якум барои «{lesson.classTitle}».
+              </p>
+            </div>
+            <button
+              onClick={() => onPracticeLessonInLab(lesson)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-900/50"
+            >
+              <FlaskConical className="h-3.5 w-3.5" />
+              Иҷро дар Лаборатория
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-2.5">
+            {lesson.chapters.map((ch, idx) => {
+              const isCurr = idx === activeChapterIndex;
+              const cleanSpeech = ch.teacherSpeech.replace(/^Устод:\s*/i, '');
+              return (
+                <div
+                  key={ch.id}
+                  onClick={() => handleSeek(ch.startSec)}
+                  className={`cursor-pointer rounded-lg border p-3 transition-colors ${
+                    isCurr
+                      ? 'border-cyan-500/60 bg-cyan-950/20'
+                      : 'border-slate-800/90 bg-[#0B0E14] hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-slate-100">
+                      Қадами {ch.id}. {ch.title}
+                    </div>
+                    <div className="flex items-center gap-2 font-mono text-[11px] text-slate-400 tabular-nums">
+                      <span>
+                        {formatTimeSec(ch.startSec)}–{formatTimeSec(ch.endSec)}
+                      </span>
+                      <span>·</span>
+                      <span>{Math.round(ch.primaryVessel.temperatureC)}°C</span>
+                    </div>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                    {cleanSpeech}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <code className="rounded bg-[#101520] px-2 py-1 font-mono text-[11px] text-cyan-300">
+                      {ch.equation}
+                    </code>
+                    {ch.proofBadge && (
+                      <span className="text-[11px] font-medium text-emerald-400">
+                        {ch.proofBadge}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
       </main>

@@ -13,6 +13,8 @@ import {
 import {
   AnimatedFlame,
   AnimatedSolutionMaterial,
+  CondensationMistLayer,
+  MagneticStirBar,
   PouringStreamEffect,
   PrecipitateBedLayer,
   RisingBubbles,
@@ -327,6 +329,12 @@ export function EquipmentModel3D({
             baseY={0.22}
             height={clampedFill * 0.58}
           />
+          <CondensationMistLayer
+            active={hasFluidVisual && (isHeating || visual.hasVapor || temperatureC >= 55)}
+            radius={0.104}
+            baseY={Math.min(0.84, liqTopY + 0.05)}
+            height={0.2}
+          />
           <RisingVapor
             active={visual.hasVapor && Boolean(visual.emittedGas || visual.hasBubbles)}
             color={visual.gasColor || visual.vaporColor}
@@ -419,6 +427,11 @@ export function EquipmentModel3D({
             <meshBasicMaterial map={gradTex} transparent side={THREE.DoubleSide} depthWrite={false} />
           </mesh>
 
+          <MagneticStirBar
+            active={hasFluidVisual && isMixed}
+            baseY={0.042}
+            length={0.13}
+          />
           <RisingBubbles
             active={visual.hasBubbles}
             color={visual.bubbleColor}
@@ -426,6 +439,12 @@ export function EquipmentModel3D({
             radius={0.2}
             baseY={0.06}
             height={clampedFill * 0.38}
+          />
+          <CondensationMistLayer
+            active={hasFluidVisual && (isHeating || visual.hasVapor || temperatureC >= 55)}
+            radius={0.18}
+            baseY={0.48}
+            height={0.28}
           />
           <RisingVapor
             active={visual.hasVapor && Boolean(visual.emittedGas || visual.hasBubbles)}
@@ -530,6 +549,11 @@ export function EquipmentModel3D({
             <cylinderGeometry args={[0.109, 0.109, 0.085, 28, 1, true]} />
           </mesh>
 
+          <MagneticStirBar
+            active={hasFluidVisual && isMixed}
+            baseY={0.052}
+            length={0.11}
+          />
           <RisingBubbles
             active={visual.hasBubbles}
             color={visual.bubbleColor}
@@ -537,6 +561,12 @@ export function EquipmentModel3D({
             radius={0.18}
             baseY={0.1}
             height={0.38}
+          />
+          <CondensationMistLayer
+            active={hasFluidVisual && (isHeating || visual.hasVapor || temperatureC >= 55)}
+            radius={0.102}
+            baseY={0.62}
+            height={0.24}
           />
           <RisingVapor
             active={visual.hasVapor && Boolean(visual.emittedGas || visual.hasBubbles)}
@@ -700,6 +730,11 @@ export function EquipmentModel3D({
             <meshBasicMaterial map={gradTex} transparent side={THREE.DoubleSide} depthWrite={false} />
           </mesh>
 
+          <MagneticStirBar
+            active={hasFluidVisual && isMixed}
+            baseY={0.044}
+            length={0.14}
+          />
           <RisingBubbles
             active={visual.hasBubbles}
             color={visual.bubbleColor}
@@ -707,6 +742,12 @@ export function EquipmentModel3D({
             radius={0.22}
             baseY={0.05}
             height={clampedFill * 0.55}
+          />
+          <CondensationMistLayer
+            active={hasFluidVisual && (isHeating || visual.hasVapor || temperatureC >= 55)}
+            radius={0.315}
+            baseY={Math.min(0.62, 0.08 + liqHeight)}
+            height={0.22}
           />
           <RisingVapor
             active={visual.hasVapor}

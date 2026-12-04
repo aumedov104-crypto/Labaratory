@@ -129,91 +129,90 @@ export function LabBenchEnvironment({
 
   return (
     <group>
-      {/* Main Phenolic Resin Laboratory Benchtop (Trespa Slate) */}
+      {/* Wide Open-Plan Light-Quartz Laboratory Island Benchtop */}
       <mesh position={[0, -0.08, 0]} material={mats.benchResin} receiveShadow={shadowsEnabled}>
-        <boxGeometry args={[9.6, 0.16, 5.2]} />
+        <boxGeometry args={[11.6, 0.16, 6.0]} />
       </mesh>
       {/* Brushed Stainless Drip Rail & Side Trims */}
-      <mesh position={[0, -0.08, 2.615]} material={mats.stainless} receiveShadow={shadowsEnabled}>
-        <boxGeometry args={[9.64, 0.164, 0.045]} />
+      <mesh position={[0, -0.08, 3.015]} material={mats.stainless} receiveShadow={shadowsEnabled}>
+        <boxGeometry args={[11.64, 0.164, 0.045]} />
       </mesh>
-      <mesh position={[-4.81, -0.08, 0]} material={mats.stainless}>
-        <boxGeometry args={[0.04, 0.164, 5.22]} />
+      <mesh position={[-5.81, -0.08, 0]} material={mats.stainless}>
+        <boxGeometry args={[0.04, 0.164, 6.02]} />
       </mesh>
-      <mesh position={[4.81, -0.08, 0]} material={mats.stainless}>
-        <boxGeometry args={[0.04, 0.164, 5.22]} />
+      <mesh position={[5.81, -0.08, 0]} material={mats.stainless}>
+        <boxGeometry args={[0.04, 0.164, 6.02]} />
       </mesh>
 
-      {/* Under-Bench Steel Laboratory Cabinetry & Drawers */}
-      <mesh position={[0, -0.28, 0]} material={mats.castIron}>
-        <boxGeometry args={[9.1, 0.24, 4.75]} />
+      {/* Open-Air Under-Bench Light Steel Apron & Drawers */}
+      <mesh position={[0, -0.27, 0]} material={mats.stainless}>
+        <boxGeometry args={[10.8, 0.22, 5.4]} />
       </mesh>
-      {[-3.0, -1.0, 1.0, 3.0].map((dx) => (
-        <group key={dx} position={[dx, -0.28, 2.385]}>
-          <mesh material={mats.castIron}>
-            <boxGeometry args={[1.7, 0.16, 0.03]} />
+      {[-3.4, -1.1, 1.1, 3.4].map((dx) => (
+        <group key={dx} position={[dx, -0.27, 2.71]}>
+          <mesh>
+            <boxGeometry args={[1.9, 0.16, 0.03]} />
+            <meshStandardMaterial color="#e2e8f0" roughness={0.42} metalness={0.12} />
           </mesh>
           <mesh position={[0, 0, 0.025]} material={mats.stainless}>
-            <boxGeometry args={[0.42, 0.022, 0.022]} />
+            <boxGeometry args={[0.45, 0.02, 0.02]} />
           </mesh>
         </group>
       ))}
 
       {/* 4 Brushed Steel Frame Legs */}
       {[
-        [-4.4, -0.96, 2.25],
-        [4.4, -0.96, 2.25],
-        [-4.4, -0.96, -2.25],
-        [4.4, -0.96, -2.25],
+        [-5.2, -0.96, 2.6],
+        [5.2, -0.96, 2.6],
+        [-5.2, -0.96, -2.6],
+        [5.2, -0.96, -2.6],
       ].map(([lx, ly, lz], idx) => (
         <mesh key={idx} position={[lx, ly, lz]} material={mats.stainless}>
           <boxGeometry args={[0.16, 1.36, 0.16]} />
         </mesh>
       ))}
 
-      {/* Laboratory Tiled Floor */}
+      {/* Bright Laboratory Tiled Floor */}
       <mesh
         position={[0, -1.65, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={mats.labFloorTile}
         receiveShadow={shadowsEnabled}
       >
-        <planeGeometry args={[24, 24]} />
+        <planeGeometry args={[28, 28]} />
       </mesh>
 
-      {/* Satin Architectural Ceramic Tile Backsplash Wall */}
-      <mesh position={[0, 1.05, -2.56]} material={mats.backsplashTile} receiveShadow={shadowsEnabled}>
-        <boxGeometry args={[9.6, 2.26, 0.14]} />
+      {/* Open Low-Profile Ceramic Backsplash Divider (leaves upper skyline open & spacious) */}
+      <mesh position={[0, 0.72, -2.96]} material={mats.backsplashTile} receiveShadow={shadowsEnabled}>
+        <boxGeometry args={[11.6, 1.56, 0.12]} />
       </mesh>
-      {/* Stainless Backsplash Top & Cove Curb */}
-      <mesh position={[0, 0.025, -2.47]} material={mats.stainless} receiveShadow={shadowsEnabled}>
-        <boxGeometry args={[9.6, 0.05, 0.06]} />
+      <mesh position={[0, 0.025, -2.88]} material={mats.stainless} receiveShadow={shadowsEnabled}>
+        <boxGeometry args={[11.6, 0.05, 0.05]} />
       </mesh>
-      <mesh position={[0, 2.18, -2.54]} material={mats.stainless}>
-        <boxGeometry args={[9.64, 0.04, 0.18]} />
+      <mesh position={[0, 1.52, -2.95]} material={mats.stainless}>
+        <boxGeometry args={[11.64, 0.04, 0.16]} />
       </mesh>
 
-      {/* Reagent Shelf & Brackets */}
-      <mesh position={[0, 1.48, -2.28]} material={mats.benchResin} castShadow receiveShadow>
-        <boxGeometry args={[9.3, 0.055, 0.44]} />
+      {/* Open-Plan Rear Reagent Shelf & Brackets */}
+      <mesh position={[0, 1.54, -2.72]} material={mats.benchResin} castShadow receiveShadow>
+        <boxGeometry args={[10.8, 0.055, 0.44]} />
       </mesh>
-      <mesh position={[0, 1.48, -2.055]} material={mats.stainless}>
-        <boxGeometry args={[9.3, 0.058, 0.02]} />
+      <mesh position={[0, 1.54, -2.495]} material={mats.stainless}>
+        <boxGeometry args={[10.8, 0.058, 0.02]} />
       </mesh>
-      {[-3.4, 0, 3.4].map((bx) => (
-        <mesh key={bx} position={[bx, 1.36, -2.38]} material={mats.stainless}>
+      {[-3.6, 0, 3.6].map((bx) => (
+        <mesh key={bx} position={[bx, 1.42, -2.82]} material={mats.stainless}>
           <boxGeometry args={[0.07, 0.18, 0.28]} />
         </mesh>
       ))}
-      {/* Warm Architectural Under-Shelf LED Diffuser Strip */}
-      <mesh position={[0, 1.448, -2.36]}>
-        <boxGeometry args={[8.8, 0.012, 0.035]} />
-        <meshBasicMaterial color="#fff8e7" />
+      <mesh position={[0, 1.508, -2.78]}>
+        <boxGeometry args={[10.2, 0.012, 0.035]} />
+        <meshBasicMaterial color="#fffbeb" />
       </mesh>
 
       {/* Realistic GL45 Borosilicate & Amber Reagent Bottles on Back Shelf */}
       {SHELF_BOTTLES.map((b, idx) => (
-        <group key={b.formula} position={[b.x, 1.508, -2.24]}>
+        <group key={b.formula} position={[b.x, 1.568, -2.68]}>
           <mesh
             geometry={geos.reagentBottleGlass}
             material={b.amber ? mats.amberGlass : mats.glass}
@@ -236,15 +235,15 @@ export function LabBenchEnvironment({
         </group>
       ))}
 
-      {/* Overhead Architectural Studio Light Fixtures */}
-      {[-2.2, 2.2].map((lx) => (
-        <group key={lx} position={[lx, 3.28, 0.6]}>
-          <mesh material={mats.castIron}>
-            <boxGeometry args={[3.4, 0.08, 0.9]} />
+      {/* Overhead Architectural Daylight Studio Fixtures */}
+      {[-2.6, 2.6].map((lx) => (
+        <group key={lx} position={[lx, 3.55, 0.4]}>
+          <mesh material={mats.stainless}>
+            <boxGeometry args={[3.8, 0.07, 0.92]} />
           </mesh>
-          <mesh position={[0, -0.042, 0]}>
-            <planeGeometry args={[3.2, 0.76]} />
-            <meshBasicMaterial color="#fffdf8" side={THREE.DoubleSide} />
+          <mesh position={[0, -0.038, 0]}>
+            <planeGeometry args={[3.6, 0.78]} />
+            <meshBasicMaterial color="#ffffff" side={THREE.DoubleSide} />
           </mesh>
         </group>
       ))}
@@ -617,8 +616,8 @@ export function LabScene({
   const handleBenchPointerMove = (e: ThreeEvent<PointerEvent>) => {
     if (!draggingId) return;
     e.stopPropagation();
-    let x = THREE.MathUtils.clamp(e.point.x, -4.1, 4.1);
-    let z = THREE.MathUtils.clamp(e.point.z, -1.9, 2.1);
+    let x = THREE.MathUtils.clamp(e.point.x, -5.0, 5.0);
+    let z = THREE.MathUtils.clamp(e.point.z, -2.2, 2.5);
     if (settings.snapToGrid) {
       x = Math.round(x * 4) / 4;
       z = Math.round(z * 4) / 4;
@@ -699,28 +698,28 @@ export function LabScene({
             onCreated={handleCreated}
             onPointerMissed={handlePointerMissed}
           >
-          <color attach="background" args={['#1a212b']} />
-          <fog attach="fog" args={['#1a212b', 11, 26]} />
+          <color attach="background" args={['#d8e2ee']} />
+          <fog attach="fog" args={['#d8e2ee', 15, 34]} />
 
-          {/* Architectural Daylight & Studio Softbox Rig */}
-          <hemisphereLight args={['#f4f8ff', '#262e3a', 0.9]} />
+          {/* Open Daylight Laboratory & Studio Softbox Rig */}
+          <hemisphereLight args={['#ffffff', '#cbd5e1', 1.12]} />
           <directionalLight
-            position={[4.2, 7.2, 5.2]}
-            intensity={2.15}
-            color="#fffcf5"
+            position={[4.6, 7.6, 5.4]}
+            intensity={2.0}
+            color="#fffdf8"
             castShadow={!isSoftwareGl && settings.shadowsEnabled}
             shadow-mapSize-width={isSoftwareGl ? 1024 : 2048}
             shadow-mapSize-height={isSoftwareGl ? 1024 : 2048}
-            shadow-camera-left={-5}
-            shadow-camera-right={5}
-            shadow-camera-top={4}
-            shadow-camera-bottom={-4}
+            shadow-camera-left={-5.8}
+            shadow-camera-right={5.8}
+            shadow-camera-top={4.5}
+            shadow-camera-bottom={-4.5}
             shadow-bias={-0.0004}
             shadow-normalBias={0.02}
           />
-          <directionalLight position={[-4.5, 4.2, -2.5]} intensity={0.95} color="#dbeafe" />
-          {/* Warm architectural wash lighting the tiled backsplash behind clear glassware */}
-          <pointLight position={[0, 1.38, -2.1]} intensity={0.75} distance={6.5} color="#fff6e5" />
+          <directionalLight position={[-4.8, 4.4, -2.5]} intensity={1.05} color="#e0f2fe" />
+          {/* Warm architectural wash lighting the backsplash behind clear glassware */}
+          <pointLight position={[0, 1.44, -2.35]} intensity={0.65} distance={7.5} color="#fff9eb" />
 
           {!isSoftwareGl && (
             <>

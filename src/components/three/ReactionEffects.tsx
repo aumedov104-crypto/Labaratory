@@ -104,9 +104,9 @@ export function RisingVapor({
   color = '#e2e8f0',
   originY,
   spread = 0.14,
-  density = 0.52,
+  density = 0.56,
 }: VaporProps) {
-  const count = 38;
+  const count = 56;
   const smokeTex = useMemo(() => getVaporSmokeTexture(), []);
 
   const geometry = useMemo(() => {
@@ -279,11 +279,13 @@ export function AnimatedFlame({
           void main() {
             vH = clamp(position.y / 0.30, 0.0, 1.0);
             vec3 p = position;
-            float sway = sin(uTime * 12.0 + vH * 5.0) * 0.014 * vH * vH;
-            float swayZ = cos(uTime * 9.5 + vH * 4.5) * 0.011 * vH * vH;
+            float ang = atan(p.z, p.x);
+            float tongue = sin(vH * 14.0 - uTime * 24.0 + ang * 3.0) * 0.008 * vH;
+            float sway = sin(uTime * 13.0 + vH * 5.2) * 0.016 * vH * vH + tongue;
+            float swayZ = cos(uTime * 10.2 + vH * 4.8) * 0.012 * vH * vH;
             p.x += sway;
             p.z += swayZ;
-            p.y *= 1.0 + sin(uTime * 17.0) * 0.06 * vH;
+            p.y *= 1.0 + sin(uTime * 18.0 + ang) * 0.075 * vH;
             vec4 mv = modelViewMatrix * vec4(p, 1.0);
             vViewPos = -mv.xyz;
             vNormalView = normalize(normalMatrix * normal);
@@ -300,19 +302,31 @@ export function AnimatedFlame({
           void main() {
             vec3 viewDir = normalize(vViewPos);
             float coreFacing = abs(dot(normalize(vNormalView), viewDir));
-            float flicker = 0.88 + 0.12 * sin(uTime * 21.0 - vH * 8.0);
-            // Blue/cyan ethanol base transitioning to bright yellow-white core and orange tip
+            float flicker = 0.86 + 0.14 * sin(uTime * 22.0 - vH * 9.0);
             vec3 hotCore = vec3(1.0, 0.96, 0.78);
-            vec3 col = mix(uInnerColor, hotCore, smoothstep(0.18, 0.45, vH));
-            col = mix(col, uOuterColor, smoothstep(0.42, 0.88, vH));
-            float rimFade = smoothstep(0.08, 0.75, coreFacing);
-            float verticalAlpha = smoothstep(0.0, 0.08, vH) * (1.0 - smoothstep(0.62, 1.0, vH));
-            float alpha = clamp(rimFade * verticalAlpha * flicker * 1.15, 0.0, 0.94);
-            gl_FragColor = vec4(col * 1.18, alpha);
+            vec3 col = mix(uInnerColor, hotCore, smoothstep(0.16, 0.44, vH));
+            col = mix(col, uOuterColor, smoothstep(0.4, 0.86, vH));
+            float rimFade = smoothstep(0.06, 0.72, coreFacing);
+            float verticalAlpha = smoothstep(0.0, 0.07, vH) * (1.0 - smoothstep(0.60, 1.0, vH));
+            float alpha = clamp(rimFade * verticalAlpha * flicker * 1.18, 0.0, 0.95);
+            gl_FragColor = vec4(col * 1.22, alpha);
           }
         `,
       }),
     [uniforms],
+  );
+
+  const emberRef = useRef<THREE.InstancedMesh>(null);
+  const emberCount = 12;
+  const emberSeeds = useMemo(
+    () =>
+      Array.from({ length: emberCount }, (_, i) => ({
+        a: (i * 2.4) % (Math.PI * 2),
+        r: 0.015 + (i % 4) * 0.012,
+        speed: 0.9 + (i % 5) * 0.25,
+        phase: (i * 0.19) % 1,
+      })),
+    [],
   );
 
   useEffect(() => {
@@ -328,7 +342,25 @@ export function AnimatedFlame({
     uniforms.uOuterColor.value.set(primaryColor);
     uniforms.uInnerColor.value.set(innerColor);
     if (lightRef.current) {
-      lightRef.current.intensity = 1.05 + Math.sin(t * 18) * 0.14;
+      lightRef.current.intensity = 1.08 + Math.sin(t * 18) * 0.15;
+    }
+    if (emberRef.current) {
+      for (let i = 0; i < emberCount; i++) {
+        const s = emberSeeds[i];
+        const p = (t * s.speed + s.phase) % 1;
+        const y = 0.08 + p * 0.42;
+        const swirl = s.a + p * 3.2;
+        _dummy.position.set(
+          Math.cos(swirl) * s.r * (1 + p * 1.8),
+          y,
+          Math.sin(swirl) * s.r * (1 + p * 1.8),
+        );
+        const sc = 0.0055 * (1 - p);
+        _dummy.scale.setScalar(Math.max(0.0001, sc));
+        _dummy.updateMatrix();
+        emberRef.current.setMatrixAt(i, _dummy.matrix);
+      }
+      emberRef.current.instanceMatrix.needsUpdate = true;
     }
   });
 
@@ -337,8 +369,93 @@ export function AnimatedFlame({
   return (
     <group position={position} scale={scale}>
       <mesh geometry={flameGeo} material={flameMat} renderOrder={7} />
-      <pointLight ref={lightRef} position={[0, 0.14, 0]} color={primaryColor} intensity={1.05} distance={2.8} />
+      <instancedMesh ref={emberRef} args={[undefined, undefined, emberCount]} frustumCulled={false}>
+        <sphereGeometry args={[1, 6, 6]} />
+        <meshBasicMaterial color={primaryColor} transparent opacity={0.85} />
+      </instancedMesh>
+      <pointLight ref={lightRef} position={[0, 0.14, 0]} color={primaryColor} intensity={1.08} distance={2.8} />
     </group>
+  );
+}
+
+/**
+ * Fine glistening condensation micro-droplets on inner glass walls during heating & evaporation.
+ */
+export function CondensationMistLayer({
+  active,
+  radius = 0.1,
+  baseY = 0.55,
+  height = 0.34,
+}: {
+  active?: boolean;
+  radius?: number;
+  baseY?: number;
+  height?: number;
+}) {
+  const droplets = useMemo(
+    () =>
+      Array.from({ length: 28 }, (_, i) => {
+        const a = (i * 2.39996) % (Math.PI * 2);
+        const h = ((i * 37) % 100) / 100;
+        const size = 0.0045 + (i % 4) * 0.0018;
+        return { a, h, size };
+      }),
+    [],
+  );
+
+  if (!active) return null;
+
+  return (
+    <group>
+      {droplets.map((d, idx) => (
+        <mesh
+          key={idx}
+          position={[
+            Math.cos(d.a) * radius,
+            baseY + d.h * height,
+            Math.sin(d.a) * radius,
+          ]}
+        >
+          <sphereGeometry args={[d.size, 8, 8]} />
+          <meshPhysicalMaterial
+            color="#f0f9ff"
+            roughness={0.04}
+            clearcoat={1}
+            ior={1.333}
+            transparent
+            opacity={0.72}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/**
+ * Spinning PTFE magnetic stir bar inside flat-bottomed flasks & beakers during mixing.
+ */
+export function MagneticStirBar({
+  active,
+  baseY = 0.045,
+  length = 0.12,
+}: {
+  active?: boolean;
+  baseY?: number;
+  length?: number;
+}) {
+  const barRef = useRef<THREE.Mesh>(null);
+  useFrame(({ clock }) => {
+    if (!barRef.current || !active) return;
+    barRef.current.rotation.y = clock.getElapsedTime() * 16.0;
+  });
+
+  if (!active) return null;
+
+  return (
+    <mesh ref={barRef} position={[0, baseY, 0]} rotation={[0, 0, Math.PI / 2]}>
+      <capsuleGeometry args={[0.013, length, 6, 12]} />
+      <meshStandardMaterial color="#f8fafc" roughness={0.32} metalness={0.02} />
+    </mesh>
   );
 }
 

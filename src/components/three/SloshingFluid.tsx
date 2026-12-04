@@ -28,6 +28,7 @@ export interface SloshUniforms {
   uSlosh: { value: THREE.Vector2 };
   uWaveTime: { value: number };
   uWaveAmp: { value: number };
+  uVortexDepth: { value: number };
   uMinY: { value: number };
   uHeight: { value: number };
   uTopRadius: { value: number };
@@ -44,6 +45,7 @@ function createSloshUniforms(
     uSlosh: { value: new THREE.Vector2(0, 0) },
     uWaveTime: { value: 0 },
     uWaveAmp: { value: 0 },
+    uVortexDepth: { value: 0 },
     uMinY: { value: minY },
     uHeight: { value: Math.max(0.04, height) },
     uTopRadius: { value: Math.max(0.02, topRadius) },
@@ -101,6 +103,7 @@ function createPhysicalFluidMaterial(
         uniform vec2 uSlosh;
         uniform float uWaveTime;
         uniform float uWaveAmp;
+        uniform float uVortexDepth;
         uniform float uMinY;
         uniform float uHeight;
         uniform float uTopRadius;
@@ -112,9 +115,13 @@ function createPhysicalFluidMaterial(
         `#include <begin_vertex>
         float sloshNormH = clamp((transformed.y - uMinY) / max(0.04, uHeight), 0.0, 1.0);
         float sloshDist = length(transformed.xz);
+        float radialNorm = clamp(sloshDist / max(0.02, uTopRadius), 0.0, 1.0);
         float sloshWave = sin(sloshDist * 42.0 - uWaveTime * 11.5) * cos(transformed.x * 16.0 + uWaveTime * 3.0) * uWaveAmp;
+        float vortexFunnel = -uVortexDepth * (1.0 - radialNorm * radialNorm) * sloshNormH;
+        float vortexAngle = atan(transformed.z, transformed.x);
+        float swirlRipple = sin(vortexAngle * 3.0 - uWaveTime * 12.0 + sloshDist * 20.0) * (uVortexDepth * 0.24) * radialNorm * sloshNormH;
         float sloshTilt = clamp(transformed.x * uSlosh.x + transformed.z * uSlosh.y, -uMaxTiltDelta, uMaxTiltDelta);
-        transformed.y += (sloshTilt + sloshWave) * sloshNormH;
+        transformed.y += (sloshTilt + sloshWave + vortexFunnel + swirlRipple) * sloshNormH;
         `,
       );
   };
@@ -235,8 +242,10 @@ function useInertialSloshTracker(
       p.splashEnergy = Math.max(p.splashEnergy, 0.45);
     }
 
-    const boilRipple = isBoiling ? 0.0028 + bubbleIntensity * 0.004 : 0;
-    const waveAmp = boilRipple + p.splashEnergy * 0.011;
+    const boilRipple = isBoiling ? 0.0032 + bubbleIntensity * 0.0046 : 0;
+    const waveAmp = boilRipple + p.splashEnergy * 0.012;
+    const targetVortex = isMixed ? Math.min(0.036, bodyUniforms.uTopRadius.value * 0.28) : 0;
+    const nextVortex = THREE.MathUtils.damp(bodyUniforms.uVortexDepth.value, targetVortex, 6.0, dt);
 
     const sx = THREE.MathUtils.clamp(p.sloshX + swirlX, -maxTilt, maxTilt);
     const sz = THREE.MathUtils.clamp(p.sloshZ + swirlZ, -maxTilt, maxTilt);
@@ -244,10 +253,12 @@ function useInertialSloshTracker(
     bodyUniforms.uSlosh.value.set(sx, sz);
     bodyUniforms.uWaveTime.value = t;
     bodyUniforms.uWaveAmp.value = waveAmp;
+    bodyUniforms.uVortexDepth.value = nextVortex;
 
     capUniforms.uSlosh.value.set(sx, sz);
     capUniforms.uWaveTime.value = t;
     capUniforms.uWaveAmp.value = waveAmp;
+    capUniforms.uVortexDepth.value = nextVortex;
   });
 }
 
