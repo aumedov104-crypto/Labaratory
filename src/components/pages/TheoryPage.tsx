@@ -64,10 +64,10 @@ export function TheoryPage({ onLaunchExperiment }: TheoryPageProps) {
             {relatedExp && (
               <button
                 onClick={() => onLaunchExperiment(relatedExp)}
-                className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-500 whitespace-nowrap"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-left text-xs font-semibold text-white hover:bg-cyan-500 sm:w-auto"
               >
-                <Play className="h-3.5 w-3.5" />
-                Таҷриба дар 3D: {relatedExp.title}
+                <Play className="h-3.5 w-3.5 shrink-0" />
+                <span>Таҷриба дар 3D: {relatedExp.title}</span>
               </button>
             )}
           </div>

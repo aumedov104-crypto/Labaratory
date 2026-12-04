@@ -20,7 +20,10 @@ export function EquipmentPreview3D({ equipmentId }: { equipmentId: EquipmentId }
   );
 
   return (
-    <div className="h-64 w-full overflow-hidden rounded-lg border border-slate-800 bg-[#080B10]">
+    <div
+      className="h-52 w-full overflow-hidden rounded-lg border border-slate-800 bg-[#080B10] sm:h-64"
+      style={{ touchAction: 'none' }}
+    >
       <Suspense fallback={null}>
         <Canvas camera={PREVIEW_CAMERA}>
           <color attach="background" args={['#080b10']} />

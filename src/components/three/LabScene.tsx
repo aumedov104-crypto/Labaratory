@@ -358,14 +358,27 @@ function CameraController({
   preset: CameraPreset;
   controlsRef: React.RefObject<any>;
 }) {
-  const { camera } = useThree();
+  const { camera, size } = useThree();
 
   useEffect(() => {
+    const aspect = size.width / Math.max(1, size.height);
+    const isPortrait = aspect < 1;
+    // Automatically zoom out and widen FOV slightly on portrait phone screens so the lab bench fits comfortably
+    const distScale = isPortrait ? Math.min(1.55, 0.92 / Math.max(0.54, aspect)) : 1;
+
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const targetFov = isPortrait ? Math.min(58, 44 + (1 - aspect) * 24) : 44;
+      if (Math.abs(camera.fov - targetFov) > 0.2) {
+        camera.fov = targetFov;
+        camera.updateProjectionMatrix();
+      }
+    }
+
     const positions: Record<CameraPreset, [number, number, number]> = {
-      default: [0, 2.5, 4.6],
-      top: [0, 5.2, 0.8],
-      closeup: [0, 1.5, 2.4],
-      side: [4.2, 2.1, 2.4],
+      default: [0, 2.5 * (isPortrait ? 1.08 : 1), 4.6 * distScale],
+      top: [0, 5.2 * distScale, 0.8 * distScale],
+      closeup: [0, 1.5, 2.4 * (isPortrait ? 1.25 : 1)],
+      side: [4.2 * distScale, 2.1, 2.4 * distScale],
     };
     const pos = positions[preset];
     camera.position.set(pos[0], pos[1], pos[2]);
@@ -373,7 +386,7 @@ function CameraController({
       controlsRef.current.target.set(0, 0.45, 0);
       controlsRef.current.update();
     }
-  }, [preset, camera, controlsRef]);
+  }, [preset, camera, controlsRef, size.width, size.height]);
 
   return null;
 }
@@ -466,6 +479,7 @@ export function LabScene({
   return (
     <div
       className="relative h-full w-full select-none"
+      style={{ touchAction: 'none' }}
       onPointerUp={stopDragging}
       onPointerLeave={stopDragging}
     >

@@ -252,14 +252,14 @@ export default function App() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0B0E14] text-slate-100">
+    <div className="flex min-h-dvh flex-col bg-[#0B0E14] text-slate-100">
       {/* Top Navigation Header */}
       <header className="sticky top-0 z-40 h-14 border-b border-slate-800 bg-[#0D111A]">
-        <div className="mx-auto flex h-full max-w-[1600px] items-center justify-between gap-4 px-4">
+        <div className="mx-auto flex h-full max-w-[1600px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-4">
           {/* Brand */}
           <button
             onClick={() => handleNavigate('home')}
-            className="font-display text-lg font-bold tracking-tight text-slate-50 whitespace-nowrap shrink-0"
+            className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-50 whitespace-nowrap shrink-0"
           >
             OrgLab <span className="text-cyan-400">3D</span>
           </button>
@@ -282,10 +282,10 @@ export default function App() {
           </nav>
 
           {/* Primary Action + Mobile Drawer Toggle */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               onClick={() => handleNavigate('lab')}
-              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`rounded-lg px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 section === 'lab'
                   ? 'bg-emerald-600 text-white'
                   : 'bg-cyan-600 text-white hover:bg-cyan-500'
@@ -305,7 +305,7 @@ export default function App() {
 
         {/* Mobile / Tablet Navigation Drawer */}
         {mobileMenuOpen && (
-          <div className="border-b border-slate-800 bg-[#101520] px-4 py-3 xl:hidden">
+          <div className="border-b border-slate-800 bg-[#101520] px-3 py-3 shadow-2xl xl:hidden sm:px-4">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {NAV_ITEMS.map((item) => (
                 <button

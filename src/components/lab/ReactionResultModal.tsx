@@ -65,14 +65,14 @@ export function ReactionResultModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-700 bg-[#111622] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+      <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-700 bg-[#111622] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
               <FlaskConical className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-slate-100">Натиҷаи таҷриба</h2>
+              <h2 className="text-base font-semibold text-slate-100 sm:text-lg">Натиҷаи таҷриба</h2>
               <p className="text-xs text-slate-400">
                 Таҳлили илмӣ · Ҳарорат: {Math.round(vessel.temperatureC)}°C
               </p>
@@ -87,15 +87,15 @@ export function ReactionResultModal({
           </button>
         </div>
 
-        <div className="space-y-4 p-6">
+        <div className="space-y-4 p-4 sm:p-6">
           <div>
             <div className="text-xs font-medium text-slate-400">Реаксияи иҷрошуда</div>
             <div className="mt-1 text-base font-semibold text-slate-100">{reaction.title}</div>
           </div>
 
-          <div className="rounded-lg border border-cyan-500/25 bg-[#0B0E14] p-4">
+          <div className="rounded-lg border border-cyan-500/25 bg-[#0B0E14] p-3.5 sm:p-4">
             <div className="text-xs font-medium text-cyan-400">Муодилаи химиявӣ</div>
-            <div className="mt-1.5 font-mono text-base font-semibold text-slate-100 sm:text-lg">
+            <div className="mt-1.5 overflow-x-auto no-scrollbar font-mono text-sm font-semibold text-slate-100 sm:text-lg">
               {reaction.equation}
             </div>
           </div>

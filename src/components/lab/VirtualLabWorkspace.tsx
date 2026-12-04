@@ -60,6 +60,9 @@ export function VirtualLabWorkspace({
   settings,
   onSaveExperiment,
 }: VirtualLabWorkspaceProps) {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false,
+  );
   const [leftOpen, setLeftOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
@@ -67,6 +70,33 @@ export function VirtualLabWorkspace({
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
   const [bottomOpen, setBottomOpen] = useState(true);
+  const [guideMinimized, setGuideMinimized] = useState(false);
+  const [statusMinimized, setStatusMinimized] = useState(false);
+
+  useEffect(() => {
+    const onResize = () => {
+      const mobile = window.innerWidth < 1024;
+      setIsMobile((prev) => {
+        if (prev !== mobile) {
+          setLeftOpen(!mobile);
+          setRightOpen(!mobile);
+        }
+        return mobile;
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const openLeftPanel = () => {
+    setLeftOpen(true);
+    if (isMobile) setRightOpen(false);
+  };
+
+  const openRightPanel = () => {
+    setRightOpen(true);
+    if (isMobile) setLeftOpen(false);
+  };
 
   const [equipSearch, setEquipSearch] = useState('');
   const [equipCategory, setEquipCategory] = useState<string>('Ҳама');
@@ -186,6 +216,7 @@ export function VirtualLabWorkspace({
     };
     setBenchItems((prev) => [...prev, newItem]);
     setSelectedId(newItem.instanceId);
+    if (isMobile) setLeftOpen(false);
     labSounds.playGlassClink();
     showToast(`${spec.name} ба мизи лабораторӣ гузошта шуд`);
   };
@@ -254,6 +285,7 @@ export function VirtualLabWorkspace({
       }),
     );
 
+    if (isMobile) setRightOpen(false);
     labSounds.playPour();
     showToast(`${qty} ${unit} ${substance.name} ба «${target.label}» илова шуд`);
   };
@@ -330,13 +362,26 @@ export function VirtualLabWorkspace({
   ];
 
   return (
-    <div className="relative flex h-[calc(100vh-56px)] w-full flex-col overflow-hidden bg-[#0B0E14]">
+    <div className="relative flex h-[calc(100dvh-56px)] w-full flex-col overflow-hidden bg-[#0B0E14]">
       {/* Main 3-Column Workspace */}
       <div className="relative flex flex-1 overflow-hidden">
+        {/* Mobile Backdrop for open drawers */}
+        {isMobile && (leftOpen || rightOpen) && (
+          <div
+            className="absolute inset-0 z-10 bg-black/55 lg:hidden"
+            onClick={() => {
+              setLeftOpen(false);
+              setRightOpen(false);
+            }}
+          />
+        )}
+
         {/* LEFT PANEL: Equipment Catalog (compact width) */}
         <aside
           className={`${
-            leftOpen ? 'w-52 lg:w-56 translate-x-0' : 'w-0 -translate-x-full overflow-hidden border-r-0'
+            leftOpen
+              ? 'w-[78vw] max-w-[240px] sm:w-56 translate-x-0'
+              : 'w-0 -translate-x-full overflow-hidden border-r-0'
           } absolute inset-y-0 left-0 z-20 flex flex-col border-r border-slate-800 bg-[#101520] transition-all duration-200 lg:static`}
         >
           <div className="flex items-center justify-between border-b border-slate-800 px-2.5 py-2">
@@ -382,7 +427,7 @@ export function VirtualLabWorkspace({
               <button
                 key={eq.id}
                 onClick={() => handleAddEquipment(eq.id)}
-                className="group flex w-full items-center justify-between rounded-md border border-slate-800/80 bg-[#141B29] px-2.5 py-1.5 text-left transition-colors hover:border-cyan-500/50 hover:bg-[#192234]"
+                className="group flex w-full items-center justify-between rounded-md border border-slate-800/80 bg-[#141B29] px-2.5 py-2 sm:py-1.5 text-left transition-colors hover:border-cyan-500/50 hover:bg-[#192234]"
               >
                 <div className="min-w-0 pr-1.5">
                   <div className="truncate text-[11px] font-semibold text-slate-100">{eq.name}</div>
@@ -401,176 +446,216 @@ export function VirtualLabWorkspace({
 
         {/* CENTER: 3D Laboratory Viewport */}
         <main className="relative flex-1 overflow-hidden bg-[#0B0E14]">
-          {/* Panel Re-open Buttons */}
-          {!leftOpen && (
-            <button
-              onClick={() => setLeftOpen(true)}
-              className="absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#101520]/95 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-lg hover:border-cyan-500"
-            >
-              <ChevronRight className="h-3.5 w-3.5 text-cyan-400" />
-              Таҷҳизот
-            </button>
-          )}
-          {!rightOpen && (
-            <button
-              onClick={() => setRightOpen(true)}
-              className="absolute right-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#101520]/95 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-lg hover:border-cyan-500"
-            >
-              Моддаҳо
-              <ChevronLeft className="h-3.5 w-3.5 text-cyan-400" />
-            </button>
-          )}
+          {/* Responsive Non-Overlapping Top HUD */}
+          <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex flex-col items-center gap-1.5 px-2 sm:top-3 sm:px-3">
+            {/* Row 1 on mobile: Drawer buttons + Reset; On desktop sits inline or wraps cleanly */}
+            <div className="flex w-full flex-wrap items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5">
+                {!leftOpen && (
+                  <button
+                    onClick={openLeftPanel}
+                    className="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#101520]/95 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg hover:border-cyan-500 sm:px-3 sm:text-xs"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5 text-cyan-400" />
+                    Таҷҳизот
+                  </button>
+                )}
+              </div>
 
-          {/* Top Camera & Workbench HUD */}
-          <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex flex-wrap items-center justify-center gap-2 px-14">
-            <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-slate-800 bg-[#101520]/95 p-1 shadow-lg">
-              <Camera className="ml-1.5 mr-1 h-3.5 w-3.5 text-slate-400" />
-              {(
-                [
-                  ['default', 'Умумӣ'],
-                  ['closeup', 'Наздик'],
-                  ['top', 'Боло'],
-                  ['side', 'Паҳлӯ'],
-                ] as [CameraPreset, string][]
-              ).map(([preset, label]) => (
-                <button
-                  key={preset}
-                  onClick={() => setCameraPreset(preset)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                    cameraPreset === preset
-                      ? 'bg-cyan-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+              {/* Camera Presets (desktop inline, mobile below via order or flex) */}
+              <div className="pointer-events-auto order-3 mx-auto flex w-auto max-w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-lg border border-slate-800 bg-[#101520]/95 p-1 shadow-lg md:order-2">
+                <Camera className="ml-1 mr-0.5 hidden h-3.5 w-3.5 shrink-0 text-slate-400 sm:block" />
+                {(
+                  [
+                    ['default', 'Умумӣ'],
+                    ['closeup', 'Наздик'],
+                    ['top', 'Боло'],
+                    ['side', 'Паҳлӯ'],
+                  ] as [CameraPreset, string][]
+                ).map(([preset, label]) => (
+                  <button
+                    key={preset}
+                    onClick={() => setCameraPreset(preset)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap sm:px-2.5 sm:text-xs ${
+                      cameraPreset === preset
+                        ? 'bg-cyan-600 text-white'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="order-2 flex items-center gap-1.5 md:order-3">
+                {benchItems.length > 0 && (
+                  <button
+                    onClick={handleResetBench}
+                    className="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#101520]/95 px-2 py-1.5 text-[11px] font-medium text-slate-300 hover:border-rose-500/50 hover:text-rose-300 sm:px-2.5 sm:text-xs"
+                    title="Тоза кардани миз"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Тоза кардани миз</span>
+                    <span className="sm:hidden">Тоза</span>
+                  </button>
+                )}
+                {!rightOpen && (
+                  <button
+                    onClick={openRightPanel}
+                    className="pointer-events-auto inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#101520]/95 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg hover:border-cyan-500 sm:px-3 sm:text-xs"
+                  >
+                    Моддаҳо
+                    <ChevronLeft className="h-3.5 w-3.5 text-cyan-400" />
+                  </button>
+                )}
+              </div>
             </div>
 
-            {benchItems.length > 0 && (
-              <button
-                onClick={handleResetBench}
-                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#101520]/95 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-rose-500/50 hover:text-rose-300"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Тоза кардани миз
-              </button>
+            {/* Active Guided Experiment Overlay Banner */}
+            {activeExperiment && (
+              <div className="pointer-events-auto w-full max-w-2xl rounded-xl border border-cyan-500/30 bg-[#101520]/95 p-2.5 shadow-xl sm:p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-medium text-cyan-400 sm:text-[11px]">
+                      Таҷрибаи омода №{activeExperiment.number} · {activeExperiment.category}
+                    </div>
+                    <div className="truncate text-xs font-semibold text-slate-100 sm:text-sm">
+                      {activeExperiment.title}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      onClick={() => setGuideMinimized((v) => !v)}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                      title={guideMinimized ? 'Кушодан' : 'Пинҳон'}
+                    >
+                      {guideMinimized ? (
+                        <ChevronDown className="h-4 w-4" />
+                      ) : (
+                        <ChevronUp className="h-4 w-4" />
+                      )}
+                    </button>
+                    <button
+                      onClick={onClearActiveExperiment}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                      title="Пӯшидани дастур"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                {!guideMinimized && (
+                  <div className="mt-2 grid max-h-24 gap-1.5 overflow-y-auto sm:max-h-none sm:grid-cols-2">
+                    {activeExperiment.steps.map((st) => (
+                      <div
+                        key={st.id}
+                        className="rounded-md border border-slate-800 bg-[#0B0E14]/90 px-2 py-1 text-[10px] text-slate-300 sm:px-2.5 sm:py-1.5 sm:text-[11px]"
+                      >
+                        <span className="font-mono font-semibold text-cyan-400">{st.id}.</span>{' '}
+                        {st.instruction}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
-          {/* Active Guided Experiment Overlay Banner */}
-          {activeExperiment && (
-            <div className="absolute left-3 right-3 top-14 z-10 mx-auto max-w-2xl rounded-xl border border-cyan-500/30 bg-[#101520]/95 p-3 shadow-xl">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-[11px] font-medium text-cyan-400">
-                    Таҷрибаи омода №{activeExperiment.number} · {activeExperiment.category}
-                  </div>
-                  <div className="text-sm font-semibold text-slate-100">
-                    {activeExperiment.title}
-                  </div>
-                </div>
-                <button
-                  onClick={onClearActiveExperiment}
-                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                  title="Пӯшидани дастур"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                {activeExperiment.steps.map((st) => (
-                  <div
-                    key={st.id}
-                    className="rounded-md border border-slate-800 bg-[#0B0E14]/90 px-2.5 py-1.5 text-[11px] text-slate-300"
-                  >
-                    <span className="font-mono font-semibold text-cyan-400">{st.id}.</span>{' '}
-                    {st.instruction}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Selected Vessel Status Overlay (compact) */}
+          {/* Selected Vessel Status Overlay (compact & collapsible on mobile) */}
           {selectedItem && (
-            <div className="pointer-events-auto absolute bottom-2 left-2 z-10 w-56 rounded-lg border border-slate-800 bg-[#101520]/95 p-2.5 shadow-xl">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-100">
-                  {EQUIPMENT_MAP.get(selectedItem.equipmentId)?.name || selectedItem.label}
-                </span>
-                <span className="font-mono text-xs font-semibold text-amber-400 tabular-nums">
+            <div className="pointer-events-auto absolute bottom-2 left-2 z-10 w-[min(210px,calc(100%-16px))] max-h-[34dvh] overflow-y-auto rounded-lg border border-slate-800 bg-[#101520]/95 p-2 shadow-xl sm:w-56 sm:p-2.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <button
+                  onClick={() => setStatusMinimized((v) => !v)}
+                  className="flex min-w-0 flex-1 items-center gap-1 text-left"
+                >
+                  <span className="truncate text-[11px] font-semibold text-slate-100 sm:text-xs">
+                    {EQUIPMENT_MAP.get(selectedItem.equipmentId)?.name || selectedItem.label}
+                  </span>
+                  {statusMinimized ? (
+                    <ChevronUp className="h-3 w-3 shrink-0 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                  )}
+                </button>
+                <span className="shrink-0 font-mono text-[11px] font-semibold text-amber-400 tabular-nums sm:text-xs">
                   {formatTemp(selectedItem.temperatureC)}
                 </span>
               </div>
 
-              {selectedItem.contents.length > 0 ? (
-                <div className="mt-2 space-y-1">
-                  {selectedItem.contents.map((c) => {
-                    const s = SUBSTANCE_MAP.get(c.substanceId);
-                    return (
-                      <div
-                        key={c.substanceId}
-                        className="flex items-center justify-between text-[11px] text-slate-300"
-                      >
-                        <span className="truncate">
-                          {s?.name || c.substanceId}{' '}
-                          <span className="font-mono text-slate-400">({s?.formula})</span>
-                        </span>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="font-mono tabular-nums text-cyan-300">
-                            {c.amount} {c.unit}
-                          </span>
-                          <button
-                            onClick={() => handleRemoveSubstance(c.substanceId)}
-                            className="text-slate-500 hover:text-rose-400"
-                            title="Хориҷ кардан"
+              {!statusMinimized && (
+                <>
+                  {selectedItem.contents.length > 0 ? (
+                    <div className="mt-1.5 space-y-1">
+                      {selectedItem.contents.map((c) => {
+                        const s = SUBSTANCE_MAP.get(c.substanceId);
+                        return (
+                          <div
+                            key={c.substanceId}
+                            className="flex items-center justify-between text-[10px] text-slate-300 sm:text-[11px]"
                           >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="mt-1 text-[11px] text-slate-400">Зарф холӣ аст.</p>
-              )}
-
-              {selectedEvaluation && (
-                <div className="mt-2 border-t border-slate-800 pt-2">
-                  {selectedEvaluation.reaction ? (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                        <span>{selectedEvaluation.reaction.title}</span>
-                      </div>
-                      <div className="font-mono text-[11px] text-slate-200">
-                        {selectedEvaluation.reaction.equation}
-                      </div>
-                      <button
-                        onClick={handleOpenResult}
-                        className="mt-1 w-full rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500"
-                      >
-                        Натиҷа ва Ҳисобот
-                      </button>
+                            <span className="truncate pr-1">
+                              {s?.name || c.substanceId}{' '}
+                              <span className="font-mono text-slate-400">({s?.formula})</span>
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className="font-mono tabular-nums text-cyan-300">
+                                {c.amount} {c.unit}
+                              </span>
+                              <button
+                                onClick={() => handleRemoveSubstance(c.substanceId)}
+                                className="text-slate-500 hover:text-rose-400"
+                                title="Хориҷ кардан"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
-                    <div className="text-[11px] text-slate-400">{selectedEvaluation.statusHint}</div>
+                    <p className="mt-1 text-[10px] text-slate-400 sm:text-[11px]">Зарф холӣ аст.</p>
                   )}
-                </div>
+
+                  {selectedEvaluation && (
+                    <div className="mt-1.5 border-t border-slate-800 pt-1.5">
+                      {selectedEvaluation.reaction ? (
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1 text-[10px] font-medium text-emerald-400 sm:text-[11px]">
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                            <span className="line-clamp-2">{selectedEvaluation.reaction.title}</span>
+                          </div>
+                          <div className="overflow-x-auto no-scrollbar font-mono text-[10px] text-slate-200 sm:text-[11px]">
+                            {selectedEvaluation.reaction.equation}
+                          </div>
+                          <button
+                            onClick={handleOpenResult}
+                            className="mt-1 w-full rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 sm:text-xs"
+                          >
+                            Натиҷа ва Ҳисобот
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-slate-400 sm:text-[11px]">
+                          {selectedEvaluation.statusHint}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
 
           {/* Connect mode helper banner */}
           {connectModeFromId && (
-            <div className="absolute bottom-3 right-3 z-10 flex items-center gap-2 rounded-lg border border-amber-500/50 bg-[#101520] px-3 py-2 text-xs text-amber-200 shadow-lg">
-              <Link2 className="h-4 w-4 text-amber-400" />
-              <span>Таҷҳизоти дуюмро дар мизи 3D пахш кунед</span>
+            <div className="absolute bottom-2 right-2 z-10 flex max-w-[calc(100%-16px)] items-center gap-2 rounded-lg border border-amber-500/50 bg-[#101520] px-2.5 py-1.5 text-[11px] text-amber-200 shadow-lg sm:bottom-3 sm:right-3 sm:px-3 sm:py-2 sm:text-xs">
+              <Link2 className="h-3.5 w-3.5 shrink-0 text-amber-400 sm:h-4 sm:w-4" />
+              <span className="truncate">Таҷҳизоти дуюмро пахш кунед</span>
               <button
                 onClick={() => setConnectModeFromId(null)}
-                className="rounded bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700"
+                className="shrink-0 rounded bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700"
               >
                 Бекор
               </button>
@@ -579,7 +664,7 @@ export function VirtualLabWorkspace({
 
           {/* Toast feedback */}
           {toastMsg && (
-            <div className="pointer-events-none absolute right-3 top-14 z-20 rounded-lg border border-cyan-500/40 bg-[#101520]/95 px-3.5 py-2 text-xs font-medium text-cyan-100 shadow-xl">
+            <div className="pointer-events-none absolute left-1/2 top-24 z-20 -translate-x-1/2 whitespace-nowrap rounded-lg border border-cyan-500/40 bg-[#101520]/95 px-3 py-1.5 text-[11px] font-medium text-cyan-100 shadow-xl sm:left-auto sm:right-3 sm:top-14 sm:translate-x-0 sm:px-3.5 sm:py-2 sm:text-xs">
               {toastMsg}
             </div>
           )}
@@ -587,14 +672,14 @@ export function VirtualLabWorkspace({
           {/* Empty bench prompt */}
           {benchItems.length === 0 && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
-              <div className="max-w-sm rounded-xl border border-slate-800 bg-[#101520]/90 p-5 text-center shadow-2xl">
-                <Beaker className="mx-auto h-8 w-8 text-cyan-400" />
-                <h3 className="mt-2 text-sm font-semibold text-slate-100">
+              <div className="max-w-xs sm:max-w-sm rounded-xl border border-slate-800 bg-[#101520]/90 p-4 sm:p-5 text-center shadow-2xl">
+                <Beaker className="mx-auto h-7 w-7 sm:h-8 sm:w-8 text-cyan-400" />
+                <h3 className="mt-2 text-xs sm:text-sm font-semibold text-slate-100">
                   Мизи лабораторӣ омода аст
                 </h3>
-                <p className="mt-1 text-xs text-slate-400">
-                  Аз панели чап таҷҳизот (масалан, Пробирка ё Колба)-ро интихоб кунед, баъд аз
-                  панели рост моддаҳои химиявиро илова намоед.
+                <p className="mt-1 text-[11px] sm:text-xs text-slate-400">
+                  Аз тугмаи «Таҷҳизот» зарфро интихоб кунед ва аз «Моддаҳо» моддаҳои химиявиро
+                  илова намоед.
                 </p>
               </div>
             </div>
@@ -614,7 +699,9 @@ export function VirtualLabWorkspace({
         {/* RIGHT PANEL: Chemical Substances Catalog (compact width) */}
         <aside
           className={`${
-            rightOpen ? 'w-56 lg:w-64 translate-x-0' : 'w-0 translate-x-full overflow-hidden border-l-0'
+            rightOpen
+              ? 'w-[80vw] max-w-[260px] sm:w-64 translate-x-0'
+              : 'w-0 translate-x-full overflow-hidden border-l-0'
           } absolute inset-y-0 right-0 z-20 flex flex-col border-l border-slate-800 bg-[#101520] transition-all duration-200 lg:static`}
         >
           <div className="flex items-center justify-between border-b border-slate-800 px-2.5 py-2">
@@ -727,23 +814,22 @@ export function VirtualLabWorkspace({
 
       {/* BOTTOM CONTROL PANEL */}
       <div className="z-20 border-t border-slate-800 bg-[#101520]">
-        <div className="flex items-center justify-between border-b border-slate-800/70 px-4 py-1.5">
-          <div className="flex items-center gap-3 text-xs">
-            <span className="font-semibold text-slate-200">Панели идоракунӣ</span>
+        <div className="flex items-center justify-between border-b border-slate-800/70 px-3 py-1 sm:px-4 sm:py-1.5">
+          <div className="flex min-w-0 items-center gap-2 text-[11px] sm:gap-3 sm:text-xs">
+            <span className="shrink-0 font-semibold text-slate-200">Идоракунӣ</span>
             {selectedItem ? (
-              <span className="text-slate-400">
-                Интихобшуда:{' '}
+              <span className="truncate text-slate-400">
                 <strong className="text-cyan-300">
                   {EQUIPMENT_MAP.get(selectedItem.equipmentId)?.name}
                 </strong>
               </span>
             ) : (
-              <span className="text-slate-500">Таҷҳизотеро дар миз интихоб кунед</span>
+              <span className="truncate text-slate-500">Таҷҳизотро интихоб кунед</span>
             )}
           </div>
           <button
             onClick={() => setBottomOpen((v) => !v)}
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-100 sm:text-xs"
           >
             {bottomOpen ? (
               <>
@@ -758,13 +844,13 @@ export function VirtualLabWorkspace({
         </div>
 
         {bottomOpen && (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-            {/* Reaction & Thermal Controls */}
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col gap-2 px-2.5 py-2 sm:px-4 sm:py-2.5 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:gap-3">
+            {/* Reaction & Thermal Controls (single-row horizontal scroll on mobile) */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:gap-2">
               <button
                 onClick={handleMix}
                 disabled={!selectedItem}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap sm:px-3 sm:text-xs"
               >
                 <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
                 Омехта кардан
@@ -773,17 +859,17 @@ export function VirtualLabWorkspace({
               <button
                 onClick={handleToggleHeat}
                 disabled={!selectedItem}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-40 whitespace-nowrap sm:px-3 sm:text-xs ${
                   selectedItem?.isHeating
                     ? 'bg-amber-600 text-white hover:bg-amber-500'
                     : 'border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
                 }`}
               >
                 <Flame className="h-3.5 w-3.5" />
-                {selectedItem?.isHeating ? 'Гармкунӣ: ФАЪОЛ' : 'Гармкунӣ: ХОМӮШ'}
+                {selectedItem?.isHeating ? 'Гарм: ФАЪОЛ' : 'Гарм: ХОМӮШ'}
               </button>
 
-              <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0B0E14] px-3 py-1">
+              <div className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0B0E14] px-2.5 py-1 sm:gap-2 sm:px-3">
                 <Thermometer className="h-3.5 w-3.5 text-rose-400" />
                 <span className="text-[11px] text-slate-400">Ҳарорат:</span>
                 <input
@@ -808,16 +894,16 @@ export function VirtualLabWorkspace({
               <button
                 onClick={handleOpenResult}
                 disabled={!selectedItem}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-40 whitespace-nowrap"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-40 whitespace-nowrap sm:px-3 sm:text-xs"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Натиҷаи реаксия
               </button>
             </div>
 
-            {/* 3D Manipulation Controls */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0B0E14] px-2.5 py-1">
+            {/* 3D Manipulation Controls (single-row horizontal scroll on mobile) */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:gap-2">
+              <div className="flex shrink-0 items-center gap-1 rounded-lg border border-slate-800 bg-[#0B0E14] px-2 py-1 sm:gap-1.5 sm:px-2.5">
                 <Move className="h-3.5 w-3.5 text-slate-400" />
                 <button
                   disabled={!selectedItem}

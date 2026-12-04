@@ -22,44 +22,44 @@ export function HomePage({ onNavigate, onLaunchExperiment }: HomePageProps) {
   const featuredExperiments = EXPERIMENTS_CATALOG.slice(0, 4);
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl px-3.5 py-6 sm:px-6 sm:py-10 lg:px-8">
       {/* Hero Section */}
-      <section className="grid items-center gap-10 rounded-2xl border border-slate-800 bg-[#101520] p-8 lg:grid-cols-12 lg:p-12">
-        <div className="space-y-6 lg:col-span-7">
+      <section className="grid items-center gap-6 rounded-2xl border border-slate-800 bg-[#101520] p-5 sm:gap-10 sm:p-8 lg:grid-cols-12 lg:p-12">
+        <div className="space-y-4 sm:space-y-6 lg:col-span-7">
           <div className="text-xs font-medium tracking-wide text-cyan-400">
             Муҳити таълимии 3D · Химияи органикӣ
           </div>
           <h1
-            className="font-display text-3xl font-bold leading-tight text-slate-50 sm:text-4xl lg:text-5xl"
+            className="font-display text-2xl font-bold leading-tight text-slate-50 sm:text-4xl lg:text-5xl"
             style={{ textWrap: 'balance' }}
           >
             Лабораторияи виртуалии химияи органикӣ дар фазои 3D
           </h1>
-          <p className="max-w-2xl text-base leading-relaxed text-slate-300">
+          <p className="max-w-2xl text-sm leading-relaxed text-slate-300 sm:text-base">
             Таҷҳизоти лабораториро интихоб ва дар мизи 3D ҷойгир кунед, моддаҳои органикиро
             омехта намоед, ҳароратро идора кунед ва реаксияҳои химиявиро бо аниматсияи зинда ва
             муодилаҳои дақиқ мушоҳида намоед.
           </p>
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             <button
               onClick={() => onNavigate('lab')}
-              className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-cyan-500 whitespace-nowrap"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-600 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-cyan-500 sm:w-auto sm:px-5"
             >
-              <Play className="h-4 w-4" />
+              <Play className="h-4 w-4 shrink-0" />
               Ворид шудан ба лабораторияи 3D
             </button>
             <button
               onClick={() => onNavigate('experiments')}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-5 py-3 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700 whitespace-nowrap"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-4 py-3 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700 sm:w-auto sm:px-5"
             >
               Таҷрибаҳои омода
-              <ArrowRight className="h-4 w-4" />
+              <ArrowRight className="h-4 w-4 shrink-0" />
             </button>
           </div>
         </div>
 
         {/* Clean quantitative summary grid */}
-        <div className="grid grid-cols-2 gap-4 lg:col-span-5">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:col-span-5">
           <button
             onClick={() => onNavigate('equipment')}
             className="rounded-xl border border-slate-800 bg-[#0B0E14] p-5 text-left transition-colors hover:border-cyan-500/40"
